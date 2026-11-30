@@ -286,9 +286,9 @@ namespace DspSearcher
                             groupConflicts++;
                             conflicts.Add($"行星 {pid} {pl.Value<string>("name")} · {SaveParser.VeinNames[t]}: 组 模型{mg} / 存档{grp[t]}");
                         }
-                        // 工厂段存在但该矿种的运行时副本为空（解析缺失）→ 回退存档值，避免误写 0（显示成采空）
-                        bool useFactory = facV != null && !(facV.VeinAmount[t] == 0 && amt[t] > 0);
-                        if (useFactory && facV.VeinGroupCount[t] == 0 && grp[t] > 0) useFactory = false;
+                        // 有工厂段就以 veinPool 为准：amount 是运行时当前值，采空后为 0
+                        // （不能因为「工厂段 0 而扫描段有值」就回退——那正是采空/采空几组的正常表现）
+                        bool useFactory = facV != null;
 
                         v["groups"] = useFactory ? facV.VeinGroupCount[t] : grp[t];
                         v["currentAmount"] = useFactory ? facV.VeinAmount[t] : amt[t];
