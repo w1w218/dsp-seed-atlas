@@ -427,6 +427,18 @@ namespace DspCore
             string factoryPath = Path.Combine(string.IsNullOrEmpty(dir1) ? Directory.GetCurrentDirectory() : dir1, stem + "-factory.csv");
             File.WriteAllText(factoryPath, fsb.ToString(), new UTF8Encoding(true));
             Console.WriteLine($"工厂: {factories.Count} 个（{factoryPath}）");
+            if (Environment.GetEnvironmentVariable("DSP_TRACE") != null)
+            {
+                var hist = FactoryExtractor.ParamCountHist;
+                if (hist.Count > 0)
+                {
+                    var top = new StringBuilder();
+                    foreach (var kv in hist.OrderByDescending(k => k.Value).Take(15))
+                        top.Append($"{kv.Key}×{kv.Value} ");
+                    Console.WriteLine($"prebuild paramCount 直方（前15）: {top}");
+                    Console.WriteLine($"prebuild paramCount 最大值: {hist.Keys.Max()}  不同值个数: {hist.Count}");
+                }
+            }
         }
         catch (Exception fex)
         {

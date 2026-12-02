@@ -52,6 +52,13 @@ namespace DspCore
         /// <summary>顺序解析：真工厂全链预算（含实体池/六池/工厂系统；大工厂几十 MB，120MB 安全；顺序解析无误报，预算不浪费）。</summary>
         private const long PARSE_BUDGET = 120L << 20;
 
+        /// <summary>诊断：所有已成功解析的 prebuild 元素的 paramCount 直方（开 DSP_TRACE=PCSTAT 时输出）。</summary>
+        public static readonly SortedDictionary<int, int> ParamCountHist = new SortedDictionary<int, int>();
+        /// <summary>诊断：当前工厂是否已确认成功（失败候选不计入直方）。</summary>
+        private static bool _pcCounting;
+        /// <summary>诊断：本次工厂解析的临时直方，ParseOne 成功后才并入 ParamCountHist。</summary>
+        private static readonly Dictionary<int, int> _pcPending = new Dictionary<int, int>();
+
         // ============ 读取原语 ============
 
         /// <summary>诊断开关：环境变量 DSP_TRACE=CRAFT 时逐元素打印偏移（默认关闭）。</summary>
@@ -395,6 +402,7 @@ namespace DspCore
                     if (num >= 2) r.I32();
                     if (num >= 4) { r.I32(); r.Bool(); }
                     int paramCount = r.I32();
+                    if (EnvTrace("PCSTAT") && _pcCounting) { if (_pcPending.ContainsKey(paramCount)) _pcPending[paramCount]++; else _pcPending[paramCount] = 1; }
                     // parameters 数组由 InitParametersArray(cnt) 按 protoId 配置分配，真值远超 1000
                     // （103 现场 paramCount=2048）；上限只需防误报，不限制真实值。
                     // 结构校验：delta = 124 + 16 + 4×非零标志数 + 4×paramCount + 4×contentLen 已验证。
@@ -1551,6 +1559,7 @@ namespace DspCore
 
         public static List<FactorySummary> Extract(string savePath, ISet<int> validPlanetIds = null)
         {
+            ParamCountHist.Clear();
             byte[] data = File.ReadAllBytes(savePath);
             int n = data.Length;
             var result = new List<FactorySummary>();
@@ -1640,6 +1649,20 @@ namespace DspCore
         }
 
         private static bool ParseOne(R r, FactorySummary fs)
+        {
+            _pcPending.Clear();
+            _pcCounting = true;
+            bool ok;
+            try { ok = ParseOneCore(r, fs); }
+            finally { _pcCounting = false; }
+            if (ok && EnvTrace("PCSTAT"))
+                foreach (var kv in _pcPending)
+                    if (ParamCountHist.ContainsKey(kv.Key)) ParamCountHist[kv.Key] += kv.Value;
+                    else ParamCountHist[kv.Key] = kv.Value;
+            return ok;
+        }
+
+        private static bool ParseOneCore(R r, FactorySummary fs)
         {
             if (!SkipEntityPool(r, fs)) { fs.Error = "entityPool"; return false; }
             if (!SkipPrebuild(r)) { fs.Error = "prebuild"; return false; }
