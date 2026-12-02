@@ -54,6 +54,13 @@ namespace DspCore
 
         // ============ 读取原语 ============
 
+        /// <summary>诊断开关：环境变量 DSP_TRACE=CRAFT 时逐元素打印偏移（默认关闭）。</summary>
+        private static bool EnvTrace(string key)
+        {
+            string v = Environment.GetEnvironmentVariable("DSP_TRACE");
+            return !string.IsNullOrEmpty(v) && v.IndexOf(key, StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
         private sealed class R
         {
             private readonly byte[] b;
@@ -306,6 +313,7 @@ namespace DspCore
             int cap = fs.EntityCapacity;
             int cur = fs.EntityCursor;
             int rec = fs.EntityRecycleCursor;
+            if (EnvTrace("ENTITY")) Console.WriteLine($"  [entity] ver={ver} cap={cap} cur={cur} rec={rec} 数据起点=0x{r.o:X8}");
             var alive = new bool[cur];
             if (ver <= 8)
             {
@@ -363,6 +371,8 @@ namespace DspCore
             int cur = r.I32();
             int rec = r.I32();
             if (cur < 0 || cur > 2_000_000 || rec < 0 || rec > 2_000_000) return false;
+            bool trace = EnvTrace("PREBUILD");
+            if (trace) Console.WriteLine($"  [prebuild] 池 ver={ver} cur={cur} rec={rec} @0x{r.o:X8}");
             for (int i = 1; i < cur; i++)
             {
                 int start = r.o;
@@ -385,7 +395,10 @@ namespace DspCore
                     if (num >= 2) r.I32();
                     if (num >= 4) { r.I32(); r.Bool(); }
                     int paramCount = r.I32();
-                    if (paramCount < 0 || paramCount > 1000) { Console.WriteLine($"  [prebuild] i={i}/{cur} paramCount={paramCount} num={num} id={id} @0x{r.o - 4:X8}"); return false; }
+                    // parameters 数组由 InitParametersArray(cnt) 按 protoId 配置分配，真值远超 1000
+                    // （103 现场 paramCount=2048）；上限只需防误报，不限制真实值。
+                    // 结构校验：delta = 124 + 16 + 4×非零标志数 + 4×paramCount + 4×contentLen 已验证。
+                    if (paramCount < 0 || paramCount > 65536) { Console.WriteLine($"  [prebuild] i={i}/{cur} paramCount={paramCount} num={num} id={id} @0x{r.o - 4:X8}"); return false; }
                     for (int j = 0; j < paramCount; j++) r.I32();
                     if (num >= 7)
                     {
@@ -396,6 +409,7 @@ namespace DspCore
                     // prebuildConnPool[m*16 .. m*16+16]：0 → 1 字节；非 0 → 1 字节 1 + int32。
                     // 漏跳会让下一个元素错位（6002 现场：第 7019 个非空元素后差 24 字节）。
                     for (int c = 0; c < 16; c++) { if (r.U8() != 0) r.Skip(4); }
+                    if (trace) Console.WriteLine($"  [prebuild] i={i}/{cur} num={num} id={id} pc={paramCount} 0x{start:X8}->0x{r.o:X8} (+{r.o - start})");
                 }
                 catch (Exception ex)
                 {
@@ -412,38 +426,46 @@ namespace DspCore
             int num = r.I32();
             int cur = r.I32();
             int rec = r.I32();
-            if (cur < 0 || cur > 2_000_000 || rec < 0 || rec > 2_000_000) return false;
+            if (cur < 0 || cur > 2_000_000 || rec < 0 || rec > 2_000_000)
+            {
+                if (EnvTrace("CRAFT")) Console.WriteLine($"  [craft] 池头非法 cap={num} cur={cur} rec={rec} @0x{r.o - 12:X8}");
+                return false;
+            }
+            bool trace = EnvTrace("CRAFT");
+            if (trace) Console.WriteLine($"  [craft] 池 cap={num} cur={cur} rec={rec} @0x{r.o:X8}");
             for (int i = 1; i < cur; i++)
             {
                 int start = r.o;
                 try
                 {
+                    // CraftData.Import（ref\decomp-full\CraftData.cs:199-281）逐字段对照：
+                    //   U8 版本 + I32 id；id==0 立即返回（无后续字段）
                     int v = r.U8();
                     int id = r.I32();
-                    if (id > 0)
-                    {
-                        r.I16(); r.I16(); r.I32();
-                        if (v >= 1) r.I32(); else r.I16();
-                        r.I16();
-                        r.U8();
-                        bool dyn = r.Bool();
-                        bool isSpace = r.Bool();
-                        r.U8();
-                        if (isSpace) r.Skip(24); else r.Skip(12);
-                        r.Skip(16);
-                        if (dyn) r.Skip(12);
-                        r.U32(); r.I32();
-                        r.I32(); r.I32(); r.I32(); // combatStatId/droneId/fleetId
-                        r.Flex();                  // unitId
-                        if (v >= 2)
-                        {
-                            for (int k = 0; k < 22; k++) r.Flex();
-                        }
-                        if (v >= 3)
-                        {
-                            r.Flex(); r.Flex();
-                        }
-                    }
+                    if (id <= 0) continue;
+                    r.I16();                    // protoId
+                    r.I16();                    // modelIndex
+                    r.I32();                    // astroId
+                    if (v >= 1) r.I32();        // owner（v0 是 I16）
+                    else r.I16();
+                    r.I16();                    // port
+                    r.U8();                     // prototype
+                    bool dyn = r.Bool();        // dynamic
+                    bool isSpace = r.Bool();    // isSpace
+                    r.U8();                     // stateFlags
+                    // pos：isSpace 用 VectorLF3（3×F64），否则 Vector3（3×F32）
+                    if (isSpace) r.Skip(24); else r.Skip(12);
+                    r.Skip(16);                 // rot（Quaternion 4×F32）
+                    if (dyn) r.Skip(12);        // vel（Vector3 3×F32）
+                    r.U32();                    // hash.bits
+                    r.I32();                    // hashAddress
+                    r.I32();                    // combatStatId
+                    r.I32();                    // droneId
+                    r.I32();                    // fleetId
+                    // 25 个 FlexibleInt（unitId / cAnchorId / vehicleId / vPartId /
+                    // vdCockpit..vdConnector 14 个 / vwGauss..vwShield 8 个 / rigidId / ccrId）
+                    for (int k = 0; k < 25; k++) r.Flex();
+                    if (trace) Console.WriteLine($"  [craft] i={i}/{cur} v={v} id={id} dyn={dyn} space={isSpace} 0x{start:X8}->0x{r.o:X8}");
                 }
                 catch (Exception ex)
                 {
@@ -452,7 +474,7 @@ namespace DspCore
                 }
             }
             r.Skip(rec * 4);
-            r.Skip(20 * (cur - 1));   // craftAnimPool（循环 1..cursor-1）
+            r.Skip(20 * (cur - 1));   // craftAnimPool（AnimData 20B，循环 1..cursor-1）
             return true;
         }
 

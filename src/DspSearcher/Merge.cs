@@ -152,6 +152,8 @@ namespace DspSearcher
 
             // ---- 4. 合并 ----
             int nameStars = 0, namePlanets = 0, scannedN = 0, groupConflicts = 0;
+            int factoryVeinPlanets = 0, saveVeinPlanets = 0;
+            bool legacyModelGroupsMissing = false;
             var conflicts = new List<string>();
             foreach (var st in root["stars"].Cast<JObject>())
             {
@@ -280,8 +282,16 @@ namespace DspSearcher
                     {
                         int t = v.Value<int>("type");
                         if (t < 1 || t > 14) continue;
-                        int mg = v.Value<int>("groups");
-                        if (mg != grp[t])
+                        int mg = -1;
+                        if (v["modelGroups"] != null)
+                            mg = v.Value<int>("modelGroups");   // 模型生成值，merge 永不改写
+                        else if (!legacyModelGroupsMissing)
+                        {
+                            // 老 galaxy.json（本次改动前生成）没有 modelGroups：无法判定基线，
+                            // 不能拿已被上次 merge 改写的 groups 去比（会报假冲突）
+                            legacyModelGroupsMissing = true;
+                        }
+                        if (mg >= 0 && mg != grp[t])
                         {
                             groupConflicts++;
                             conflicts.Add($"行星 {pid} {pl.Value<string>("name")} · {SaveParser.VeinNames[t]}: 组 模型{mg} / 存档{grp[t]}");
@@ -305,6 +315,7 @@ namespace DspSearcher
                             v["unplannedAmount"] = amt[t];
                             v["amountSource"] = "save";
                         }
+                        if (useFactory) factoryVeinPlanets++; else saveVeinPlanets++;
                     }
                 }
             }
@@ -337,8 +348,11 @@ namespace DspSearcher
             sb.AppendLine();
             sb.AppendLine($"已扫描行星: {scannedN} / {totalPlanets}（其余保持模型初值 + scanned=false）");
             sb.AppendLine($"覆盖恒星名: {nameStars} 颗；行星名: {namePlanets} 颗（nameSource=save）");
-            sb.AppendLine($"剩余储量覆盖: {scannedN} 颗行星的 veins[].currentAmount（amountSource=save）");
-            sb.AppendLine($"组数冲突: {groupConflicts} 处（以存档为准）");
+            sb.AppendLine($"剩余储量覆盖: {scannedN} 颗已扫描行星（工厂口径 {factoryVeinPlanets} 颗 amountSource=factory / 扫描段口径 {saveVeinPlanets} 颗 amountSource=save）");
+            if (legacyModelGroupsMissing)
+                sb.AppendLine("组数冲突: 已跳过（该 galaxy.json 无 modelGroups 字段，需用 --seed --json 重新生成后才能对拍）");
+            else
+                sb.AppendLine($"组数冲突: {groupConflicts} 处（以存档为准）");
             if (conflicts.Count > 0)
                 foreach (var c in conflicts.Take(20))
                     sb.AppendLine($"  - {c}");

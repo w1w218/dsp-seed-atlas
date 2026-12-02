@@ -348,10 +348,24 @@ player: planetId(Int32) + Player.Import → factoryCount(Int32) → factory×N �
 3. **`SkipGDBuilder` 二次修正**（真结构见上方字段级清单）
 4. **`TryHashProbe` 的 hashPool 上限 10 万太严**：巨型基地 hashPool 可达 **18.5 万条**（6001），
    旧上限直接判失败 → 回退到错误 bucketCount（140）→ 三 cursor 读成垃圾（cur=18）。放宽到 500 万
+5. **`paramCount` 上限 1000 太严**（2026-12-02）：`PrebuildData.parameters` 由
+   `InitParametersArray(cnt)` 按 protoId 配置分配，真实值可达 **2048**（982-Z01-094 母星 103 现场）。
+   旧上限直接判失败 → 103 整段解析中断 → `hasFactory=false`、黑雾基地残留。放宽到 65536
 
 验证（my-save）：100 个工厂；母星 103 = 42,822 实体（28 种建筑，2104 星际物流站 16 个）、
 6001 = 73,425 实体（2104=7，与游戏内逐项一致）、6002 = 57,039 实体（已有）。
 回归：982（103/entities=2/bases=1）、my-save（2 工厂）、057（bases=5）均不变。
+
+**2026-12-02 组数冲突误报修复（`modelGroups`）**
+
+- 症状：同一 galaxy.json 第二次 merge 报假冲突（如“行星 101 硅石: 组 模型0 / 存档2”），
+  而 `refined-detail.csv` / 生成时的值本来就和存档一致
+- 根因：`veins[].groups` 字段被两套口径轮流写——生成时是**模型组数**，merge 有工厂段时改写成
+  **运行时组数**（`veinPool` 按 groupIndex 去重）。下次 merge 拿这个被改写的值去和存档比 → 假冲突
+- 修复：`veins[]` 新增 **`modelGroups`**（生成时写入，merge 永不改写），冲突判定只用它；
+  老 galaxy.json 无此字段时报“已跳过”而非误报
+- 同时修正报告文案：“剩余储量覆盖”原先固定写 `amountSource=save`，实际有工厂段的行星写 `factory`
+- 验证（982-Z01-094）：冲突 4 → **2**（仅剩母星 103 石矿/原油，出生点特殊矿，已知约定忽略）
 
 ### 2026-10-22 实测突破（my-save.dsv 已验证）
 

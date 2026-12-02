@@ -125,7 +125,10 @@ namespace DspSearcher
                     a.Add(new JObject
                     {
                         ["type"] = t,
+                        // groups 会随 merge 变成运行时口径（工厂段 veinPool 去重组数），
+                        // modelGroups 是模型生成值且 merge 永不改写 —— 对拍/冲突判定只认它。
                         ["groups"] = v.cnts[t],
+                        ["modelGroups"] = v.cnts[t],
                         ["initialAmount"] = v.amts[t],
                         ["currentAmount"] = v.amts[t],
                         ["amountSource"] = "model",
