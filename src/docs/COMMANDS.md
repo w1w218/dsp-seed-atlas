@@ -155,6 +155,25 @@ DspSave.exe --header <dsv>                                             # → 单
 - 不动 `plan` 区块与 `veins[].initialAmount`；备份 `galaxy.json.bak-merge`，报告 `merge-report.txt`
 - 实测 931MB 档：merge 8.4s
 
+### 诊断开关 `DSP_TRACE`（默认关闭，零开销）
+
+工厂段解析出问题时（`[chain]`/`[blind]`/`[prebuild]` 报错）用它定位，可组合多个：
+
+```powershell
+$env:DSP_TRACE='ENTITY'              # 每个工厂的实体池三 cursor + 数据起点
+$env:DSP_TRACE='PREBUILD'            # prebuild 池头 + 逐元素 起止偏移与 delta
+$env:DSP_TRACE='CRAFT'               # craft 池头 + 逐元素偏移
+$env:DSP_TRACE='PCSTAT'              # paramCount 直方 + paramCount≥256 元素明细（行星/protoId/modelIndex/n）
+$env:DSP_TRACE='ENTITY,PREBUILD'     # 组合
+```
+
+- 只对已成功解析的工厂统计（阶段 2 盲搜的误报候选不计入）
+- 典型用途：`PCSTAT` 查出大 `paramCount` 对应哪种建筑（实测 2048 = 物流运输站 `protoId=2103`）
+- 用完记得 `Remove-Item Env:DSP_TRACE`，否则后续命令都会狂刷日志
+
+> 注：`[chain]` / `[blind]` 的报错不一定代表解析失败 —— 阶段 2 是对全文件的兜底盲搜，
+> 会扫到大量伪候选；真正要看的是最终 `工厂: N 个` 与 `-factory.csv` 内容是否与游戏内一致。
+
 ## 六、`DspView`（渲染 + 服务）
 
 ```powershell

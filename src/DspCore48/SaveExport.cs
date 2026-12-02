@@ -437,6 +437,11 @@ namespace DspCore
                         top.Append($"{kv.Key}×{kv.Value} ");
                     Console.WriteLine($"prebuild paramCount 直方（前15）: {top}");
                     Console.WriteLine($"prebuild paramCount 最大值: {hist.Keys.Max()}  不同值个数: {hist.Count}");
+                    if (FactoryExtractor.BigParamPrebuilds.Count > 0)
+                    {
+                        Console.WriteLine($"paramCount≥256 的元素（{FactoryExtractor.BigParamPrebuilds.Count} 个）:");
+                        foreach (var b in FactoryExtractor.BigParamPrebuilds) Console.WriteLine("  " + b);
+                    }
                 }
             }
         }

@@ -58,6 +58,9 @@ namespace DspCore
         private static bool _pcCounting;
         /// <summary>诊断：本次工厂解析的临时直方，ParseOne 成功后才并入 ParamCountHist。</summary>
         private static readonly Dictionary<int, int> _pcPending = new Dictionary<int, int>();
+        /// <summary>诊断：paramCount≥256 的元素明细（行星/protoId/modelIndex/n），成功后并入 BigParamPrebuilds。</summary>
+        public static readonly List<string> BigParamPrebuilds = new List<string>();
+        private static readonly List<string> _bigPending = new List<string>();
 
         // ============ 读取原语 ============
 
@@ -379,6 +382,7 @@ namespace DspCore
             int rec = r.I32();
             if (cur < 0 || cur > 2_000_000 || rec < 0 || rec > 2_000_000) return false;
             bool trace = EnvTrace("PREBUILD");
+            bool diag = EnvTrace("PCSTAT") && _pcCounting;
             if (trace) Console.WriteLine($"  [prebuild] 池 ver={ver} cur={cur} rec={rec} @0x{r.o:X8}");
             for (int i = 1; i < cur; i++)
             {
@@ -388,7 +392,8 @@ namespace DspCore
                     int num = r.U8();
                     int id = r.I32();
                     if (num >= 1 && id == 0) continue;
-                    r.I16(); r.I16();
+                    int protoId = r.I16();
+                    int modelIndex = r.I16();
                     if (num >= 4) r.I32();
                     r.Skip(7 * 4);
                     r.Skip(7 * 4);
@@ -402,7 +407,8 @@ namespace DspCore
                     if (num >= 2) r.I32();
                     if (num >= 4) { r.I32(); r.Bool(); }
                     int paramCount = r.I32();
-                    if (EnvTrace("PCSTAT") && _pcCounting) { if (_pcPending.ContainsKey(paramCount)) _pcPending[paramCount]++; else _pcPending[paramCount] = 1; }
+                    if (diag) { if (_pcPending.ContainsKey(paramCount)) _pcPending[paramCount]++; else _pcPending[paramCount] = 1; }
+                    if (diag && paramCount >= 256) _bigPending.Add($"i={i} id={id} protoId={protoId} model={modelIndex} n={paramCount}");
                     // parameters 数组由 InitParametersArray(cnt) 按 protoId 配置分配，真值远超 1000
                     // （103 现场 paramCount=2048）；上限只需防误报，不限制真实值。
                     // 结构校验：delta = 124 + 16 + 4×非零标志数 + 4×paramCount + 4×contentLen 已验证。
@@ -1560,6 +1566,7 @@ namespace DspCore
         public static List<FactorySummary> Extract(string savePath, ISet<int> validPlanetIds = null)
         {
             ParamCountHist.Clear();
+            BigParamPrebuilds.Clear();
             byte[] data = File.ReadAllBytes(savePath);
             int n = data.Length;
             var result = new List<FactorySummary>();
@@ -1651,14 +1658,18 @@ namespace DspCore
         private static bool ParseOne(R r, FactorySummary fs)
         {
             _pcPending.Clear();
+            _bigPending.Clear();
             _pcCounting = true;
             bool ok;
             try { ok = ParseOneCore(r, fs); }
             finally { _pcCounting = false; }
             if (ok && EnvTrace("PCSTAT"))
+            {
                 foreach (var kv in _pcPending)
                     if (ParamCountHist.ContainsKey(kv.Key)) ParamCountHist[kv.Key] += kv.Value;
                     else ParamCountHist[kv.Key] = kv.Value;
+                foreach (var b in _bigPending) BigParamPrebuilds.Add($"行星{fs.PlanetId} {b}");
+            }
             return ok;
         }
 

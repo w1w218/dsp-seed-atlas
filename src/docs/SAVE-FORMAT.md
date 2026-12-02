@@ -348,16 +348,41 @@ player: planetId(Int32) + Player.Import → factoryCount(Int32) → factory×N �
 3. **`SkipGDBuilder` 二次修正**（真结构见上方字段级清单）
 4. **`TryHashProbe` 的 hashPool 上限 10 万太严**：巨型基地 hashPool 可达 **18.5 万条**（6001），
    旧上限直接判失败 → 回退到错误 bucketCount（140）→ 三 cursor 读成垃圾（cur=18）。放宽到 500 万
-5. **`paramCount` 上限 1000 太严**（2026-12-02）：`PrebuildData.parameters` 由
-   `InitParametersArray(cnt)` 按 protoId 配置分配，真实值可达 **2048**（982-Z01-094 母星 103 现场）。
-   旧上限直接判失败 → 103 整段解析中断 → `hasFactory=false`、黑雾基地残留。放宽到 65536
+5. **`paramCount` 上限 1000 太严**（2026-12-02）：`PrebuildData.paramCount` 是**待建造建筑**的参数数组长度，
+   真实值可达 **2048**（982-Z01-094 母星 103 现场）。旧上限直接判失败 → 103 整段解析中断
+   → `hasFactory=false`、黑雾基地残留。放宽到 65536（见下方「paramCount 语义」）
 
 验证（my-save）：100 个工厂；母星 103 = 42,822 实体（28 种建筑，2104 星际物流站 16 个）、
 6001 = 73,425 实体（2104=7，与游戏内逐项一致）、6002 = 57,039 实体（已有）。
 回归：982（103/entities=2/bases=1）、my-save（2 工厂）、057（bases=5）均不变。
 
-**2026-12-02 组数冲突误报修复（`modelGroups`）**
+### `PrebuildData.paramCount` 语义（2026-12-02 实测澄明）
 
+**`PrebuildData` = “已规划但还没建成”的建筑占位**（玩家点建造未送足料 / 蓝图未建完 / 实体拆除后回滚）。
+建完后转入 `entityPool`，`prebuild` 删除。所以 **`prebuildCursor > 1` 就代表这颗行星有未完工建筑**。
+
+`paramCount` 只由**待建建筑的类型**决定，与工厂规模无关：
+
+| 建筑类型 | paramCount | 来源 |
+|---|---|---|
+| 普通建筑 | 0 或 1 | `InitParametersArray` 按实际参数 |
+| 增产剂插件 | 128 | `BuildingParameters.kAddonParamsLength` |
+| **物流运输站 / 星际物流站** | **2048（恒定）** | `BuildingParameters.kStationParamsLength`；`ToParamsArray` 的 `BuildingType.Station` 分支直接 `_paramCount = _parameters.Length` |
+| 标记（Marker） | 2048（恒定） | `BuildingParameters.kMarkerParamsLength` |
+| 矿脉采集器（大型采矿机） | 2048 + N | `PlanetFactory.cs:5326-5336`：`destinationIndex = 2048; num7 = num6 + 2048`（N = 覆盖的矿脉数） |
+
+**关键实测（2026-12-02）**：
+
+- 982-Z01-094 母星 103 的 2 个 `paramCount=2048` 元素 = `protoId=2103`（**物流运输站**）、`model=49`
+  —— 不是大型采矿机（该档玩家没造过）；2048 是站点类硬编码常量，不是“参数用满”
+- 跨档直方（`DSP_TRACE=PCSTAT`）：094 共 6,670 个 prebuild 元素 → `0×4122 / 1×2534 / 2×12 / 2048×2`；
+  053/057/599 的 prebuild 池几乎为空（**后期建筑已建成，规模体现在 `entityCursor` 而非 `paramCount`**）
+- 结论：**`paramCount` 不会随游戏进程变大**，2048 是上限常量（矿脉采集器可达 2048+N）；
+  代码上限 65536 留 32 倍余量足够
+
+**诊断开关**：`DSP_TRACE=PCSTAT` 输出 paramCount 直方 + `paramCount≥256` 的元素明细（行星/protoId/modelIndex/n）。
+
+**2026-12-02 组数冲突误报修复（`modelGroups`）**
 - 症状：同一 galaxy.json 第二次 merge 报假冲突（如“行星 101 硅石: 组 模型0 / 存档2”），
   而 `refined-detail.csv` / 生成时的值本来就和存档一致
 - 根因：`veins[].groups` 字段被两套口径轮流写——生成时是**模型组数**，merge 有工厂段时改写成

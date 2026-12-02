@@ -330,4 +330,18 @@ DspFindSeed-3.1\DspFindSeed\      验证基座（A2 后退为验证用，不参�
 - **2026-10-31 3D 重做**：恒星外观（菲涅尔白热核心 + 日冕；黑洞紫红光球 / 中子星紫蓝 / 红巨星大球湍流 / O 星青蓝）、
   行星按 realRadius sqrt 压缩（气巨 ×10）、轨道 sqrt 压缩 + 环带径向渐隐 + 110° 轨迹线、
   恒星名标签（出生星 + 有已建行星）；参数见 `VIEWER-IMPL.md` §9
-- **剩余**：仅视觉人工核对（轨道倾角/经度方向与游戏一致、恒星系内标签重叠），无已知代码缺陷
+- **剩余**：仅视觉人工核对（轨道倾角/经度方向与游戏一致、恒星系内标签重叠）
+
+## 2026-12-02：工厂段 prebuild 上限 + 组数冲突误报（✅ 已修）
+
+- **`paramCount` 上限 1000→65536**：`PrebuildData.paramCount` 是**待建造建筑**的参数数组长度，
+  真实值可达 2048。旧上限使 982-Z01-094 母星 103 整段解析中断 → `hasFactory=false`、黑雾基地残留
+  （用户报告 982-Z01-053 “已清理却仍显示 12/3” 即此因）。修后 094 工厂 8→9（103 = 21,853 实体）
+- **组数冲突误报（`modelGroups`）**：`veins[].groups` 被两套口径轮流写（生成=模型组数 / merge=运行时 veinPool 去重组数），
+  第二次 merge 拿被改写的值比存档 → 假冲突“模型0/存档2”。新增 `modelGroups`（生成写入、merge 永不改写），
+  冲突 4→2（仅剩母星石矿/原油，出生点特殊矿约定忽略）；报告文案改为按实际 `amountSource` 分列 factory/save
+- **`SkipCraft` 重写**：按 `CraftData.Import` 修正为 25 个 `FlexibleInt` 无条件写（旧实现按 v>=2/v>=3 分支，数量对不上）
+- **`paramCount` 语义澄明**（见 `SAVE-FORMAT.md`）：2048 = **物流运输站**的 `kStationParamsLength` 硬编码常量
+  （实测 `protoId=2103`），**不会随游戏进程变大**；后期档 prebuild 池几乎为空（建筑已建成，规模体现在 `entityCursor`）
+- **新增诊断开关** `DSP_TRACE=ENTITY|PREBUILD|CRAFT|PCSTAT`（默认关闭）：逐阶段偏移 / 逐元素明细 / paramCount 直方
+- **当前剩余**：仅视觉人工核对（轨道倾角/经度方向、恒星系内标签重叠），无已知代码缺陷
