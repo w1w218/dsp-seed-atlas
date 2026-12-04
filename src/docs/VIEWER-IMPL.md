@@ -68,6 +68,9 @@ S2 初始生成（--seed --json）→ S3 规划（DspPlan，跑一次）→ 【�
   + 高光 + 菲涅尔大气边缘光 + 背面球壳大气外晕；熔岩裂纹用 fbm=0.5 等值线，冰盖带噪声纹理，气巨纬向条带 + 风暴斑
 - 卫星：**每颗独立轨道**（母体 = `orbitAround` 匹配的行星 `number`，语义见 §10），同一母体的卫星按 `orbit.radius`
   升序依次外排，轨道面用卫星自己的 `inclination/longitude`；显示半径固定 0.38
+- **运动（2026-12-05）**：行星/卫星按 `orbitalPeriod` 公转、按 `rotationPeriod` 自转（负 = 反向）、自转轴按 `obliquity`
+  倾斜（潮汐锁定不自转）；轨道线顶点色、渐隐环带相位、身后亮弧都跟着相位走；聚焦某颗天体时镜头跟随。
+  工具栏「时间流速」可选 静止 / ×1 / ×20（默认）/ ×100 / ×500（1 现实秒 = N 游戏秒）
 - 标签：无底框描边字，屏幕空间避让；偏移按屏幕尺寸换算成世界单位，始终贴在天体上/下方
 - 聚焦行星：镜头方向在 8 个候选里选第一个不被其它天体遮挡的向阳侧（`focusDir`）
 - 戴森球：无几何数据 → 画经纬线壳层，点亮比例 = `built/(built+empty)`（仅进度示意）
@@ -99,7 +102,10 @@ S2 初始生成（--seed --json）→ S3 规划（DspPlan，跑一次）→ 【�
   "blackHoleBases": 2,          // 地面黑雾基地数（本地 factory bases 口径）
   "blackHoleBasesRelay": 0,     // 黑雾基地 relay 口径（全局，含未登陆行星）
   "gas": { "items": [1120, 1121], "speeds": [0.7456, 0.0270] },   // 气巨/冰巨气体：每秒每站，已含恒星系数^0.3
-  "planNote": "铁块-0"          // 手填/派生规划文本；merge 不改
+  "planNote": "铁块-0",         // 手填/派生规划文本；merge 不改
+  "orbitalPeriod": 5347.2,      // 公转周期（秒）；3D 动画用
+  "rotationPeriod": 174.3,      // 自转周期（秒）；负 = 反向自转
+  "obliquity": 3.2              // 自转轴倾角（度）
 }],
 "veins": [{
   "type": 7, "groups": 18, "initialAmount": 1320000,
@@ -118,6 +124,10 @@ S2 初始生成（--seed --json）→ S3 规划（DspPlan，跑一次）→ 【�
 
 生成/更新来源：
 
+- `orbitalPeriod`/`rotationPeriod`/`obliquity`（2026-12-05 新增，3D 动画用）：
+  `GalaxyJson.cs` 初始生成即写入；`Merge.cs` 每次 merge 都按引擎值写回（保证 merge 之后一定有）；
+  旧 galaxy.json 可用 `DspSearcher --enrich <galaxy.json>` 一次性补齐（只加这三个字段，不动 plan/planNote/save/veins，
+  写前备份 `.bak-enrich`，幂等）
 - `radius`/`waterItemId`：`GalaxyJson.cs` 从 `PlanetData` 写入（**需改代码并重新生成一次**）
 - `spaceLevel`：`SpaceAnalyzer.Analyze(veinDirs, radius)`（merge 内调用；未扫描无矿组 → null）
 - `collectors`/`hasFactory`/`blackHoleBases`：`FactoryExtractor.Extract`
@@ -362,6 +372,22 @@ src\
 
 - 一个状态环都不画（用户要求，蓝绿圈和戴森球青双环都删了）；`screenMin` / `addRing` 相关死代码已清理
 - 图例只剩「恒星 / 巢穴（进入恒星系后显示）」
+
+**运动（公转 / 自转，2026-12-05）**
+
+- 数据：`galaxy.json` 原先**没有**周期字段；`DspCore48\PlanetGen.cs` 里有 `orbitalPeriod`（秒）、
+  `rotationPeriod`（秒，负 = 反向）、`obliquity`（度）。三处写入：初始生成 `GalaxyJson.cs`、
+  `Merge.cs`（每次 merge 都写回）、`DspSearcher --enrich <galaxy.json>`（给旧 json 一次性补齐，只加字段 + 备份）
+- 实现：`bodies[]` 每个天体一条 `{pl,pos,mesh,shell,q,R,ang,phase0,period,rotPeriod,locked,parent,orbit,trail}`；
+  每帧 `updateBody()` 推进相位 → 更新 mesh 位置、自转角、轨道线顶点色、环带 `uPhase`、身后亮弧顶点；
+  卫星的轨道组 `orbit.g.position` 每帧摆到母行星位置；`pos` 与 `systemPicks` / `labelAnchors` **共享同一个
+  Vector3**，所以拾取、标签、选中框、悬停环自动跟随
+- 镜头：聚焦行星时 `followBody` 每帧把天体位移叠加到 `camera.position` / `controls.target`（含 tween 端点）
+- 尺度：全存档公转周期 15.6 分钟 ~ 22.8 小时、自转 99~704 秒（游戏内秒）。1:1 几乎看不出，所以默认 ×20
+- 兜底：`orbitalPeriod` 缺失时行星按开普勒第三定律估算（`sqrt(4π²a³/(G·M))`，G=1.35385519905204E-06）；
+  卫星缺母行星质量无法估算 → 静止
+- 注意：`DspSearcher`（net48 x86）构建需要 `DSP_GAME_DIR` 指向游戏安装目录，且 LDB 从相对路径 `Prototypes/` 读，
+  **必须在 `bin\Debug\net48` 目录下运行** `--enrich`
 
 **验证方式**
 

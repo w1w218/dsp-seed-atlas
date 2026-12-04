@@ -443,6 +443,12 @@
       onPickPlanet: pid => selectPlanet(pid, false),
       onEnterStar: (starId, pid) => enterStarSystem(starId, pid),
     });
+    // 时间流速（行星公转 / 自转）：默认 ×20（1 现实秒 = 20 游戏秒）
+    const sp = document.getElementById('speed');
+    if (sp) {
+      V3D.setTimeScale(+sp.value);
+      sp.addEventListener('change', () => V3D.setTimeScale(+sp.value));
+    }
     document.getElementById('legend').innerHTML =
       '<span><i class="dot" style="background:#ffe9b0"></i>恒星</span>' +
       '<span><i class="dot hive"></i>巢穴（进入恒星系后显示）</span>';

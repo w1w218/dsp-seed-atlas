@@ -22,6 +22,12 @@ public partial class App : Application
             RunDebugGd(args[1]);
             return;
         }
+        if (args.Length > 1 && args[0] == "--enrich")
+        {
+            // 只给已有 galaxy.json 补运动学字段（orbitalPeriod / rotationPeriod / obliquity），不动其它内容
+            Environment.ExitCode = Enrich.Run(args[1], Console.WriteLine);
+            return;
+        }
         var app = new App();
         app.Run(new MainWindow());
     }

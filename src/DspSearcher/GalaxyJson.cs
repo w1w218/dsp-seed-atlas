@@ -72,6 +72,9 @@ namespace DspSearcher
                         },
                         ["landPercent"] = pl.landPercent,
                         ["temperature"] = pl.temperatureBias,   // 主题匹配用 bias；实际温度 = theme.Temperature
+                        ["orbitalPeriod"] = pl.orbitalPeriod,   // 公转周期（秒）；3D 动画用
+                        ["rotationPeriod"] = pl.rotationPeriod, // 自转周期（秒）；负 = 反向自转
+                        ["obliquity"] = pl.obliquity,           // 自转轴倾角（度）
                         ["scanned"] = false,
                         ["singularities"] = Singularities(pl),
                         ["veins"] = Veins(pl.id, veins),

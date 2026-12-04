@@ -198,6 +198,16 @@ namespace DspSearcher
                     PlanetData pdata;
                     bool hasPlanetData = planetById.TryGetValue(pid, out pdata);
                     bool isScanned = byId.TryGetValue(pid, out var sp) && sp != null;
+
+                    // 运动学字段（3D 动画用）：始终按引擎值写回，保证 merge 之后也有
+                    // （旧 galaxy.json 可能没有；与 Enrich.cs 同口径，幂等）
+                    if (hasPlanetData)
+                    {
+                        pl["orbitalPeriod"] = pdata.orbitalPeriod;
+                        pl["rotationPeriod"] = pdata.rotationPeriod;
+                        pl["obliquity"] = pdata.obliquity;
+                    }
+
                     if (nameOverride != null && nameOverride.TryGetValue(pid, out var ovPlanet))
                     {
                         pl["name"] = ovPlanet;

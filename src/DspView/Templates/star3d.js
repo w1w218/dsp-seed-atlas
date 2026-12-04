@@ -691,6 +691,13 @@ void main(){
     let selectedPid = null;
     let focusPid = null;               // 进入恒星系时指定聚焦的行星（选中框兜底）
     let selectedStarId = null;         // 恒星系里选中的恒星（表格双击恒星名时）
+    // ---- 运动（公转 / 自转）----
+    let bodies = [];                   // 恒星系里会动的天体：{ pl, pos, mesh, shell, q, R, ang, phase0, period, rotPeriod, locked, parent, orbit, trail }
+    const bodyById = {};               // planetId → body
+    let simTime = 0;                   // 游戏内时间（秒）= 现实时间 × timeScale
+    let timeScale = 20;                // 时间倍率（1 现实秒 = 20 游戏秒；可在工具栏切换）
+    let followBody = null;             // 镜头跟随的天体（聚焦某颗行星时）
+    const followPrev = new THREE.Vector3();
     let hover = null;
     let camAnim = null;
     let galaxyCam = null;              // 离开星系视图时记住机位，返回时恢复
@@ -874,16 +881,17 @@ void main(){
       const mesh = new THREE.Mesh(geo, mat);
       mesh.scale.setScalar(radius);
       mesh.position.copy(pos);
-      // 自转：横躺自转 → 轴倾 90°；反向自转 → 反向；潮汐锁定 → 不自转
+      // 自转轴倾角：优先用数据里的 obliquity（度）；没有就按奇观兜底。
+      // 自转本身由 body 按 rotationPeriod 驱动（见 updateBody），这里只定轴向。
       const sing = pl.singularities || [];
-      const locked = sing.some(s => s.includes('潮汐锁定'));
-      if (sing.includes('横躺自转')) mesh.rotation.z = Math.PI / 2;
-      else mesh.rotation.z = (seeded(pl.id + 7) - 0.5) * 0.5;
+      mesh.rotation.order = 'ZYX';          // 先绕本地 Y 自转、再绕 Z 倾斜，轴才不会跟着进动
+      mesh.rotation.z = Number.isFinite(pl.obliquity) ? pl.obliquity * DEG
+        : (sing.includes('横躺自转') ? Math.PI / 2 : (seeded(pl.id + 7) - 0.5) * 0.5);
       group.add(mesh);
-      if (!locked) spinners.push({ obj: mesh, speed: (sing.includes('反向自转') ? -1 : 1) * (0.05 + seeded(pl.id + 3) * 0.08) });
 
+      let shell = null;
       if (atmoAmt > 0.05) {
-        const shell = new THREE.Mesh(geo, new THREE.ShaderMaterial({
+        shell = new THREE.Mesh(geo, new THREE.ShaderMaterial({
           uniforms: {
             uLightPos: { value: new THREE.Vector3(0, 0, 0) },
             uAtmoColor: { value: new THREE.Color(atmo[0], atmo[1], atmo[2]) },
@@ -896,18 +904,25 @@ void main(){
         shell.position.copy(pos);
         group.add(shell);
       }
-      systemPicks.push({ kind: 'planet', data: pl, pos: pos.clone(), radius, star: st, mesh });
-      return mesh;
+      // pos 与 body 共享同一个 Vector3：天体运动时拾取/标签/选中框自动跟随
+      systemPicks.push({ kind: 'planet', data: pl, pos, radius, star: st, mesh });
+      return { mesh, shell };
     }
 
-    /** 轨道：细线（行星处最亮）+ 很淡的渐隐环带（表示行星运动方向） */
+    /**
+     * 轨道：细线（行星处最亮）+ 很淡的渐隐环带（表示行星运动方向）。
+     * 几何按 center = 原点烘焙，整体放进一个 Group；行星公转时每帧把 Group 摆到轨道中心
+     * （卫星的轨道中心是母行星，会跟着母行星一起动），并更新线顶点色与环带相位。
+     */
     function addOrbit(group, R, q, phase, center, widthK = 1) {
+      const g = new THREE.Group();
+      g.position.copy(center);
       const N = 256;
       const pos = new Float32Array(N * 3), col = new Float32Array(N * 3);
       const c = new THREE.Color(ORBIT_COLOR);
       for (let i = 0; i < N; i++) {
         const a = i / N * TAU;
-        const v = new THREE.Vector3(Math.cos(a) * R, 0, Math.sin(a) * R).applyQuaternion(q).add(center);
+        const v = new THREE.Vector3(Math.cos(a) * R, 0, Math.sin(a) * R).applyQuaternion(q);
         pos[i * 3] = v.x; pos[i * 3 + 1] = v.y; pos[i * 3 + 2] = v.z;
         const behind = (((phase - a) % TAU) + TAU) % TAU;
         const k = 0.30 + 0.70 * Math.pow(1 - behind / TAU, 2.4);
@@ -916,9 +931,10 @@ void main(){
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
       geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-      group.add(new THREE.LineLoop(geo, new THREE.LineBasicMaterial({
+      const line = new THREE.LineLoop(geo, new THREE.LineBasicMaterial({
         vertexColors: true, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending,
-      })));
+      }));
+      g.add(line);
 
       const w = (0.05 * R + 0.25) * widthK;
       const inner = Math.max(0.2, R - w);
@@ -934,18 +950,19 @@ void main(){
         transparent: true, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending,
       }));
       band.quaternion.copy(q);
-      band.position.copy(center);
-      group.add(band);
+      g.add(band);
+      group.add(g);
+      return { g, line, band, N, c };
     }
 
-    /** 行星身后的短亮弧（运动方向提示） */
-    function addTrail(group, R, phase, q, center, color, spanDeg = 46) {
+    /** 行星身后的短亮弧（运动方向提示）；顶点每帧按当前相位重算 */
+    function addTrail(orbitGroup, R, phase, q, color, spanDeg = 46) {
       const SEG = 40, span = spanDeg * DEG;
       const pos = new Float32Array((SEG + 1) * 3), col = new Float32Array((SEG + 1) * 3);
       const c = new THREE.Color(color);
       for (let i = 0; i <= SEG; i++) {
         const a = phase - span * (i / SEG);
-        const v = new THREE.Vector3(Math.cos(a) * R, 0, Math.sin(a) * R).applyQuaternion(q).add(center);
+        const v = new THREE.Vector3(Math.cos(a) * R, 0, Math.sin(a) * R).applyQuaternion(q);
         pos[i * 3] = v.x; pos[i * 3 + 1] = v.y; pos[i * 3 + 2] = v.z;
         const k = Math.pow(1 - i / SEG, 1.4) * 1.5;
         col[i * 3] = c.r * k; col[i * 3 + 1] = c.g * k; col[i * 3 + 2] = c.b * k;
@@ -953,9 +970,55 @@ void main(){
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
       geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-      group.add(new THREE.Line(geo, new THREE.LineBasicMaterial({
+      const line = new THREE.Line(geo, new THREE.LineBasicMaterial({
         vertexColors: true, transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending,
-      })));
+      }));
+      orbitGroup.add(line);
+      return { line, SEG, span };
+    }
+
+    // ---- 运动：公转 / 自转 ----
+    const _mv = new THREE.Vector3();
+    /** 公转周期（秒）。数据里有 orbitalPeriod（enrich / merge 写入）；老数据兜底用开普勒第三定律估算 */
+    function orbitalPeriodOf(pl, st) {
+      if (pl.orbitalPeriod > 0) return pl.orbitalPeriod;
+      if (pl.orbitAround > 0 || !st) return 0;                 // 卫星缺母行星质量，无法估算 → 不动
+      const a = pl.orbit?.radius || 0, M = st.mass || 1;
+      return a > 0 ? Math.sqrt(39.4784176043574 * a * a * a / (1.35385519905204E-06 * M)) : 0;
+    }
+
+    function updateBody(b) {
+      if (b.period > 0) b.ang = b.phase0 + (simTime / b.period) * TAU;
+      _mv.set(Math.cos(b.ang) * b.R, 0, Math.sin(b.ang) * b.R).applyQuaternion(b.q);
+      if (b.parent) b.pos.copy(b.parent.pos).add(_mv); else b.pos.copy(_mv);
+      b.mesh.position.copy(b.pos);
+      if (b.shell) b.shell.position.copy(b.pos);
+      if (!b.locked && b.rotPeriod) b.mesh.rotation.y = (simTime / b.rotPeriod) * TAU;   // 负周期 = 反向自转
+
+      // 轨道：线顶点色（行星处最亮）+ 环带相位
+      const o = b.orbit;
+      o.band.material.uniforms.uPhase.value = b.ang;
+      const col = o.line.geometry.attributes.color;
+      for (let i = 0; i < o.N; i++) {
+        const a = i / o.N * TAU;
+        const behind = (((b.ang - a) % TAU) + TAU) % TAU;
+        const k = 0.30 + 0.70 * Math.pow(1 - behind / TAU, 2.4);
+        col.setXYZ(i, o.c.r * k, o.c.g * k, o.c.b * k);
+      }
+      col.needsUpdate = true;
+
+      // 身后亮弧
+      if (b.trail) {
+        const t = b.trail, p = t.line.geometry.attributes.position;
+        for (let i = 0; i <= t.SEG; i++) {
+          const a = b.ang - t.span * (i / t.SEG);
+          _mv.set(Math.cos(a) * b.R, 0, Math.sin(a) * b.R).applyQuaternion(b.q);
+          p.setXYZ(i, _mv.x, _mv.y, _mv.z);
+        }
+        p.needsUpdate = true;
+      }
+      // 卫星的轨道组跟着母行星走
+      if (b.parent) o.g.position.copy(b.parent.pos);
     }
 
     const PLANET_TINT = pl => {
@@ -1100,7 +1163,7 @@ void main(){
       labelAnchors = [];
       const pushLabel = (spr, prio, base, radius, dir) => {
         systemLabels.push({ spr, prio, aspect: spr.scale.x / spr.scale.y, H: spr.scale.y, starId: null });
-        labelAnchors.push({ spr, base: base.clone(), radius, dir });
+        labelAnchors.push({ spr, base, radius, dir });      // base 不 clone：与天体共享引用，天体运动时标签跟着走
       };
       const rows = getRows();
       const lum = Math.max(0.005, st.luminosity || 1);
@@ -1136,12 +1199,19 @@ void main(){
           .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), lon))
           .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), inc));
 
-        addOrbit(group, R, q, phase, new THREE.Vector3());
         const base = new THREE.Vector3(Math.cos(phase) * R, 0, Math.sin(phase) * R).applyQuaternion(q);
-        addPlanetMesh(group, pl, st, pr, base, lightColor);
-        planetPos[pl.id] = base.clone();
+        const orbit = addOrbit(group, R, q, phase, new THREE.Vector3());
+        const { mesh, shell } = addPlanetMesh(group, pl, st, pr, base, lightColor);
+        const trail = addTrail(orbit.g, R, phase, q, PLANET_TINT(pl));
+        planetPos[pl.id] = base;
         planetQ[pl.id] = q;
-        addTrail(group, R, phase, q, new THREE.Vector3(), PLANET_TINT(pl));
+        const sing = pl.singularities || [];
+        const body = {
+          pl, pos: base, mesh, shell, q, R, ang: phase, phase0: phase,
+          period: orbitalPeriodOf(pl, st), rotPeriod: pl.rotationPeriod || 0,
+          locked: sing.some(x => x.includes('潮汐锁定')), parent: null, orbit, trail,
+        };
+        bodies.push(body); bodyById[pl.id] = body;
 
         const lbl = makeLabel(pl.name, { color: pl.scanned ? '#dfe6f0' : '#7c8798', size: 32, H: 0.026 });
         group.add(lbl);
@@ -1178,11 +1248,19 @@ void main(){
         const qm = new THREE.Quaternion()
           .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), lon))
           .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), inc));
+        const parentBody = bodyById[parentPl.id];
         const off = new THREE.Vector3(Math.cos(ang) * r2, 0, Math.sin(ang) * r2).applyQuaternion(qm);
-        addOrbit(group, r2, qm, ang, parent, 0.8);
+        const orbit = addOrbit(group, r2, qm, ang, parent, 0.8);     // 轨道组每帧摆到母行星位置
         maxExtent = Math.max(maxExtent, parent.length() + r2);
         const pos = parent.clone().add(off);
-        addPlanetMesh(group, pl, st, MOON_RADIUS, pos, lightColor, 24);
+        const { mesh, shell } = addPlanetMesh(group, pl, st, MOON_RADIUS, pos, lightColor, 24);
+        const sing = pl.singularities || [];
+        const body = {
+          pl, pos, mesh, shell, q: qm, R: r2, ang, phase0: ang,
+          period: orbitalPeriodOf(pl, null), rotPeriod: pl.rotationPeriod || 0,
+          locked: sing.some(x => x.includes('潮汐锁定')), parent: parentBody, orbit, trail: null,
+        };
+        bodies.push(body); bodyById[pl.id] = body;
         const lbl = makeLabel(pl.name, { color: pl.scanned ? '#dfe6f0' : '#7c8798', size: 26, H: 0.021 });
         group.add(lbl);
         pushLabel(lbl, 2, pos, MOON_RADIUS, 1);
@@ -1218,6 +1296,9 @@ void main(){
     function resetTransient() {
       billboards = [];
       spinners = [];
+      bodies = [];
+      for (const k in bodyById) delete bodyById[k];
+      followBody = null;
       labelAnchors = [];
       hover = null;
       hoverStarId = null;
@@ -1271,9 +1352,12 @@ void main(){
         const camDist = clamp((groupSystem.userData.maxR || ORBIT_SPAN) * 2.75, 42, 150);
         const toPos = new THREE.Vector3(0, camDist * 0.85, camDist * 0.55);
         const toTgt = new THREE.Vector3(0, 0, 0);
+        followBody = null;
         if (highlightPid) {
           const hit = systemPicks.find(p => p.kind === 'planet' && p.data.id === highlightPid);
           if (hit) {
+            followBody = bodyById[highlightPid] || null;
+            if (followBody) followPrev.copy(followBody.pos);
             // 聚焦到指定行星：镜头拉近并以它为中心
             const dist = Math.max(11, hit.radius * 11);
             toTgt.copy(hit.pos);
@@ -1437,11 +1521,13 @@ void main(){
       } else if (view === 'galaxy') {
         onEnterStar(p.star.id, p.data.id);
       } else {
-        // 恒星系内双击行星：镜头聚焦过去
+        // 恒星系内双击行星：镜头聚焦过去，并跟着它一起公转
         const dist = Math.max(11, p.radius * 11);
         const starR = groupSystem ? groupSystem.userData.starR : 0;
         const to = p.pos.clone().addScaledVector(focusDir(p.pos, p.data.id, dist, starR), dist);
         fly(to, p.pos.clone(), 650);
+        followBody = bodyById[p.data.id] || null;
+        if (followBody) followPrev.copy(followBody.pos);
       }
     });
 
@@ -1481,6 +1567,26 @@ void main(){
 
       for (const b of billboards) b.quaternion.copy(camera.quaternion);
       for (const s of spinners) s.obj.rotation.y += s.speed * dt;
+
+      if (view === 'system' && bodies.length) {
+        // 公转 / 自转：按游戏内时间推进（orbitalPeriod / rotationPeriod 单位是秒）
+        simTime += dt * timeScale;
+        for (const b of bodies) updateBody(b);
+        // 聚焦某颗行星时，镜头跟着它走（否则行星会从画面里跑掉）
+        if (followBody) {
+          const d = _mv.copy(followBody.pos).sub(followPrev);
+          if (d.lengthSq() > 0) {
+            camera.position.add(d); controls.target.add(d);
+            if (camAnim) { camAnim.fromPos.add(d); camAnim.toPos.add(d); camAnim.fromTgt.add(d); camAnim.toTgt.add(d); }
+          }
+          followPrev.copy(followBody.pos);
+        }
+        // 选中框 / 悬停环跟着天体
+        const selPid = selectedPid != null && systemPicks.some(p => p.data.id === selectedPid) ? selectedPid : focusPid;
+        const sb = selPid == null ? null : bodyById[selPid];
+        if (sb) reticle.position.copy(sb.pos);
+        if (hover && hover.kind === 'planet' && bodyById[hover.data.id]) hoverRing.position.copy(bodyById[hover.data.id].pos);
+      }
 
       // 最小屏幕尺寸（选中框 / 悬停环不至于缩成看不见）
       const tanHalf = Math.tan(camera.fov * DEG / 2);
@@ -1533,6 +1639,8 @@ void main(){
       showGalaxy,
       showSystem,
       setSelected(pid) { selectedPid = pid; applySelection(); },
+      setTimeScale(k) { timeScale = Math.max(0, +k || 0); },
+      get timeScale() { return timeScale; },
       get currentStar() { return currentStar; },
       get view() { return view; },
       info: { hdr: composer.hdr, msaa: composer.msaa, bloom: composer.bloom },
