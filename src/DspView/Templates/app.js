@@ -324,7 +324,10 @@
       if (!tr) return;
       const pid = +tr.dataset.pid;
       const r = ROWS.find(x => x.pl.id === pid);
-      if (r) { selectPlanet(pid, true); enterStarSystem(r.st.id, pid); }
+      if (!r) return;
+      // 双击「恒星」列：进入星系视图并选中恒星本身（不选行星）
+      if (e.target.closest('td[data-k="star"]')) { selectStar(r.st.id); return; }
+      selectPlanet(pid, true); enterStarSystem(r.st.id, pid);
     });
     // 规划编辑
     document.querySelector('#tbl tbody').addEventListener('dblclick', e => {
@@ -416,64 +419,36 @@
     sync3DSelection();
   }
 
-  // ============ 3D ============
-  let renderer, scene, camera, controls, groupGalaxy, groupSystem;
-  let currentStar = null;
-  let raycaster, mouse, tooltip;
-  const pickables = [];      // { obj, kind:'star'|'planet', data }
-  let labelSprites = [];
-  let needsRender = true;
+  /** 选中恒星本身（表格双击恒星名）：清掉行星选中，进入恒星系并把选中框放在恒星上 */
+  function selectStar(starId) {
+    selectedPid = null;
+    document.querySelectorAll('#tbl tbody tr').forEach(tr => tr.classList.remove('selected'));
+    if (document.querySelector('main').classList.contains('no3d')) {
+      localStorage.setItem('hide3d', '0');
+      apply3DLayout();
+    }
+    enterStarSystem(starId, null, true);
+    sync3DSelection();
+  }
+
+  // ============ 3D（渲染实现见 star3d.js；这里只做桥接）============
+  let V3D = null;               // StarView3D 实例（懒创建，3D 关闭时不占资源）
 
   function init3D() {
-    if (renderer) return;            // 幂等：重复初始化会叠加 canvas → 遮挡交互 + 撑高侧栏、挤掉详情面板
-    const host = document.getElementById('three');
-    [...host.querySelectorAll('canvas')].forEach(c => c.remove());   // 清掉旧版本残留
-    scene = new THREE.Scene();
-    camera = new THREE.PerspectiveCamera(50, host.clientWidth / host.clientHeight, 0.1, 5000);
-    renderer = new THREE.WebGLRenderer({ antialias: true });
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-    renderer.setSize(host.clientWidth, host.clientHeight);
-    host.appendChild(renderer.domElement);
-    controls = new THREE.OrbitControls(camera, renderer.domElement);
-    controls.enableDamping = true;
-    controls.dampingFactor = 0.08;
-
-    tooltip = document.createElement('div');
-    tooltip.id = 'tooltip3d';
-    host.appendChild(tooltip);
-
-    raycaster = new THREE.Raycaster();
-    mouse = new THREE.Vector2();
-
-    addStarfield();
-    buildGalaxyView();
-    showGalaxyView();
-
-    renderer.domElement.addEventListener('pointermove', onPointerMove);
-    renderer.domElement.addEventListener('click', e => onClick(e, false));
-    renderer.domElement.addEventListener('dblclick', e => onClick(e, true));
-    window.addEventListener('resize', resize3D);
-    window.addEventListener('keydown', e => { if (e.key === 'Escape') showGalaxyView(); });
-
+    if (V3D) return;            // 幂等：重复初始化会叠加 canvas → 遮挡交互 + 撑高侧栏、挤掉详情面板
+    V3D = StarView3D.create({
+      host: document.getElementById('three'),
+      getGalaxy: () => G,
+      getRows: () => ROWS,
+      onPickPlanet: pid => selectPlanet(pid, false),
+      onEnterStar: (starId, pid) => enterStarSystem(starId, pid),
+    });
     document.getElementById('legend').innerHTML =
       '<span><i class="dot" style="background:#ffe9b0"></i>恒星</span>' +
-      '<span><i class="dot" style="background:#1a1030;border:1px solid #8a6cff"></i>黑洞</span>' +
-      '<span><i class="dot" style="background:#e0533d"></i>黑雾巢穴</span>' +
-      '<span><i class="dot" style="background:#e8b84b"></i>有规划</span>' +
-      '<span><i class="dot" style="background:#37c46b"></i>已建</span>';
-
-    animate();
+      '<span><i class="dot hive"></i>巢穴（进入恒星系后显示）</span>';
   }
 
-  function resize3D() {
-    const host = document.getElementById('three');
-    if (!renderer) return;
-    const w = Math.max(1, host.clientWidth), h = Math.max(1, host.clientHeight);
-    camera.aspect = w / h;
-    camera.updateProjectionMatrix();
-    renderer.setSize(w, h);
-    needsRender = true;
-  }
+  function resize3D() { if (V3D) V3D.resize(); }
 
   /** 应用 3D 显隐状态（关闭时表格占满全宽；打开时懒初始化） */
   function apply3DLayout() {
@@ -482,7 +457,7 @@
     const btn = document.getElementById('toggle3d');
     btn.classList.toggle('off', off);
     btn.textContent = off ? '3D 关' : '3D 开';
-    if (!off) { if (!renderer) init3D(); else requestAnimationFrame(resize3D); }
+    if (!off) { if (!V3D) init3D(); else requestAnimationFrame(resize3D); }
   }
 
   function init3DToggle() {
@@ -493,433 +468,20 @@
     apply3DLayout();
   }
 
-  function makeLabel(text, color = '#dfe6f0', size = 42, H = 0.028) {
-    const c = document.createElement('canvas');
-    const ctx = c.getContext('2d');
-    ctx.font = `600 ${size}px "Microsoft YaHei", sans-serif`;
-    const w = Math.ceil(ctx.measureText(text).width) + 24;
-    c.width = w; c.height = size + 20;
-    const ctx2 = c.getContext('2d');
-    ctx2.font = `600 ${size}px "Microsoft YaHei", sans-serif`;
-    ctx2.fillStyle = 'rgba(5,8,14,.55)';
-    ctx2.fillRect(0, 0, c.width, c.height);
-    ctx2.fillStyle = color;
-    ctx2.textBaseline = 'middle';
-    ctx2.fillText(text, 12, c.height / 2);
-    const tex = new THREE.CanvasTexture(c);
-    tex.minFilter = THREE.LinearFilter;
-    // sizeAttenuation=false：标签固定屏幕尺寸，不随距离缩小（保证任何缩放下都可读）
-    const spr = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: tex, transparent: true, depthWrite: false, sizeAttenuation: false,
-    }));
-    spr.scale.set((c.width / c.height) * H, H, 1);
-    spr.userData.isLabel = true;
-    return spr;
-  }
-
-  /** 恒星光晕纹理：针尖白核（5%）+ 饱和色环（10~25%）+ 长尾表减，避免变成“白雾团” */
-  function makeGlow(color, worldSize) {
-    const c = document.createElement('canvas');
-    c.width = c.height = 256;
-    const ctx = c.getContext('2d');
-    const hex = '#' + color.toString(16).padStart(6, '0');
-    const g = ctx.createRadialGradient(128, 128, 0, 128, 128, 128);
-    g.addColorStop(0.00, hex);
-    g.addColorStop(0.040, hex);
-    g.addColorStop(0.130, hex + 'b0');
-    g.addColorStop(0.260, hex + '30');
-    g.addColorStop(0.450, hex + '00');
-    g.addColorStop(1.000, 'rgba(0,0,0,0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, 256, 256);
-    const tex = new THREE.CanvasTexture(c);
-    tex.minFilter = THREE.LinearFilter;
-    const spr = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: tex, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false,
-    }));
-    spr.scale.set(worldSize, worldSize, 1);
-    return spr;
-  }
-
-  /** 轨道平面：外缘贴在轨道线上（R），向内渐隐融入背景（不是以轨道线为中心的对称环带）*/
-  function addOrbitBand(R, maxR, q, alphaOverride) {
-    const w = 0.12 * R + 0.4;                        // 带宽随半径增大
-    const inner = Math.max(0.2, R - w);
-    const geo = new THREE.RingGeometry(inner, R, 128, 1);   // 外径 = R：外缘正好落在轨迹线上
-    geo.rotateX(-Math.PI / 2);
-    const alphaMax = alphaOverride ?? (0.12 + 0.30 * (R / Math.max(1, maxR)));
-    const mat = new THREE.ShaderMaterial({
-      uniforms: {
-        uColor: { value: new THREE.Color(ORBIT_COLOR) },
-        uInner: { value: inner },
-        uOuter: { value: R },
-        uAlpha: { value: alphaMax },
-      },
-      vertexShader:
-        'varying float vR;\n' +
-        'void main(){ vR = length(position.xz); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-      fragmentShader:
-        'uniform vec3 uColor; uniform float uInner; uniform float uOuter; uniform float uAlpha; varying float vR;\n' +
-        'void main(){ float t = clamp((vR - uInner) / max(0.001, uOuter - uInner), 0.0, 1.0);\n' +
-        '  gl_FragColor = vec4(uColor, uAlpha * pow(t, 1.6)); }',
-      transparent: true, side: THREE.DoubleSide, depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    });
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.quaternion.copy(q);
-    return mesh;
-  }
-
-  /** 轨迹线：行星身后延伸的弧，头部亮、尾部渐隐（加色混合 + 顶点色渐黑） */
-  function addTrail(R, phase, q, color) {
-    const SEG = 48, span = THREE.MathUtils.degToRad(110);
-    const pos = new Float32Array((SEG + 1) * 3);
-    const col = new Float32Array((SEG + 1) * 3);
-    const c = new THREE.Color(color);
-    for (let i = 0; i <= SEG; i++) {
-      const a = phase - span * (i / SEG);             // 向运动反方向拖尾
-      const v = new THREE.Vector3(Math.cos(a) * R, 0, Math.sin(a) * R).applyQuaternion(q);
-      pos[i * 3] = v.x; pos[i * 3 + 1] = v.y; pos[i * 3 + 2] = v.z;
-      const k = Math.pow(1 - i / SEG, 0.6);          // 尾部衰减更慢，轨迹更长可见
-      col[i * 3] = c.r * k; col[i * 3 + 1] = c.g * k; col[i * 3 + 2] = c.b * k;
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    return new THREE.Line(geo, new THREE.LineBasicMaterial({
-      vertexColors: true, transparent: true, opacity: 0.9,
-      blending: THREE.AdditiveBlending, depthWrite: false,
-    }));
-  }
-
-  /** 恒星本体：白热核心 + 菲涅尔边缘发光 + 表面滴流噪声（红巨星斑驳感）*/
-  function makeStarMaterial(color, noiseAmt, coreEdge) {
-    return new THREE.ShaderMaterial({
-      uniforms: {
-        uColor: { value: new THREE.Color(color) },
-        uCore: { value: new THREE.Color(0xfffdf2) },
-        uNoise: { value: noiseAmt === undefined ? 0.18 : noiseAmt },
-        uCoreEdge: { value: coreEdge === undefined ? 0.80 : coreEdge },
-      },
-      vertexShader:
-        'varying vec3 vN; varying vec3 vP; varying vec3 vL;\n' +
-        'void main(){ vN = normalize(normalMatrix * normal); vL = position;\n' +
-        '  vec4 mv = modelViewMatrix * vec4(position,1.0); vP = mv.xyz; gl_Position = projectionMatrix * mv; }',
-      fragmentShader:
-        'uniform vec3 uColor; uniform vec3 uCore; uniform float uNoise; uniform float uCoreEdge; varying vec3 vN; varying vec3 vP; varying vec3 vL;\n' +
-        'float hash(vec3 p){ return fract(sin(dot(p, vec3(127.1,311.7,74.7))) * 43758.5453); }\n' +
-        'float noise(vec3 p){ vec3 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);\n' +
-        '  float n000=hash(i), n100=hash(i+vec3(1,0,0)), n010=hash(i+vec3(0,1,0)), n110=hash(i+vec3(1,1,0));\n' +
-        '  float n001=hash(i+vec3(0,0,1)), n101=hash(i+vec3(1,0,1)), n011=hash(i+vec3(0,1,1)), n111=hash(i+vec3(1,1,1));\n' +
-        '  return mix(mix(mix(n000,n100,f.x), mix(n010,n110,f.x), f.y), mix(mix(n001,n101,f.x), mix(n011,n111,f.x), f.y), f.z); }\n' +
-        'void main(){\n' +
-        '  vec3 v = normalize(-vP);\n' +
-        '  float f = pow(1.0 - max(dot(normalize(vN), v), 0.0), 2.2);   // 0=中心 1=边缘\n' +
-        '  vec3 dir = normalize(vL);\n' +
-        '  float n = noise(dir * 7.0) * 0.6 + noise(dir * 17.0) * 0.4;\n' +
-        '  vec3 col = mix(uCore, uColor, smoothstep(0.05, uCoreEdge, f));\n' +
-        '  col *= 1.0 - uNoise * 0.55 + uNoise * 1.1 * n;\n' +
-        '  col += uColor * f * 0.9;\n' +
-        '  gl_FragColor = vec4(col, 1.0);\n' +
-        '}',
-    });
-  }
-
-  /** 恒星日冕：白热核心 + 大面积色晕长尾（恒星系视图专用）*/
-  function makeSunGlow(color, worldSize) {
-    const c = document.createElement('canvas');
-    c.width = c.height = 256;
-    const ctx = c.getContext('2d');
-    const hex = '#' + color.toString(16).padStart(6, '0');
-    const g = ctx.createRadialGradient(128, 128, 0, 128, 128, 128);
-    g.addColorStop(0.00, 'rgba(255,255,255,1)');
-    g.addColorStop(0.05, 'rgba(255,252,235,0.95)');
-    g.addColorStop(0.12, hex);
-    g.addColorStop(0.26, hex + '70');
-    g.addColorStop(0.50, hex + '22');
-    g.addColorStop(0.78, hex + '08');
-    g.addColorStop(1.00, 'rgba(0,0,0,0)');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, 256, 256);
-    const tex = new THREE.CanvasTexture(c);
-    tex.minFilter = THREE.LinearFilter;
-    const spr = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: tex, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false,
-    }));
-    spr.scale.set(worldSize, worldSize, 1);
-    return spr;
-  }
-
-  /** 深空背景星点（相机远处静态散点，不参与交互） */
-  function addStarfield() {
-    const N = 2200;
-    const pos = new Float32Array(N * 3);
-    for (let i = 0; i < N; i++) {
-      const r = 500 + Math.random() * 900;
-      const th = Math.random() * Math.PI * 2;
-      const ph = Math.acos(2 * Math.random() - 1);
-      pos[i * 3] = r * Math.sin(ph) * Math.cos(th);
-      pos[i * 3 + 1] = r * Math.cos(ph);
-      pos[i * 3 + 2] = r * Math.sin(ph) * Math.sin(th);
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    scene.add(new THREE.Points(geo, new THREE.PointsMaterial({
-      color: 0x8fa4c8, size: 1.2, transparent: true, opacity: 0.5, depthWrite: false,
-    })));
-  }
-
-  function buildGalaxyView() {
-    groupGalaxy = new THREE.Group();
-
-    // 场景尺度：最大星距归一化到 90 单位
-    const maxD = Math.max(1, ...G.stars.map(s => s.position ? Math.hypot(s.position.x, s.position.y, s.position.z) : 0));
-    const k = 90 / maxD;
-
-    const birth = G.stars[0];
-    const birthPos = new THREE.Vector3(birth.position.x * k, birth.position.y * k, birth.position.z * k);
-
-    G.stars.forEach(st => {
-      const p = new THREE.Vector3(st.position.x * k, st.position.y * k, st.position.z * k);
-      const lum = Math.max(0.005, st.luminosity || 1);
-      const gs = 1.2 + Math.pow(lum, 0.3) * 2.6;       // 亮星≈7.2、G型≈3.8、暗星≈1.7（视觉直径≈gs×0.5）
-      const glow = makeGlow(starColor(st), gs);
-      glow.position.copy(p);
-      glow.userData = { kind: 'star', data: st };
-      groupGalaxy.add(glow);
-      pickables.push({ obj: glow, kind: 'star', data: st });
-
-      // 锐利白核（只给亮星）：游戏里恒星是“白点 + 收敛色晕”两层
-      if (lum > 0.25) {
-        const core = makeGlow(0xffffff, gs * 0.30);
-        core.position.copy(p);
-        groupGalaxy.add(core);
-      }
-
-      // 恒星名：出生星 + 所有有建筑行星的恒星（其余悬停显示）；字号小一些减少重叠
-      const hasBuilt = st.planets.some(x => x.hasFactory);
-      if (st.id === birth.id || hasBuilt) {
-        const isBirth = st.id === birth.id;
-        const spr = makeLabel(st.name, isBirth ? '#ffffff' : '#9fe3b8', isBirth ? 34 : 26, isBirth ? 0.024 : 0.018);
-        spr.position.copy(p).add(new THREE.Vector3(0, gs * 0.75 + 1.0, 0));
-        groupGalaxy.add(spr);
-        labelSprites.push(spr);
-      }
-    });
-
-    scene.add(groupGalaxy);
-
-    camera.position.copy(birthPos.clone().add(new THREE.Vector3(70, 90, 110)));
-    controls.target.copy(birthPos);
-    controls.update();
-  }
-
   function showGalaxyView() {
-    currentStar = null;
-    if (groupSystem) { scene.remove(groupSystem); groupSystem = null; }
-    groupGalaxy.visible = true;
-    const birth = G.stars[0];
-    const maxD = Math.max(1, ...G.stars.map(s => s.position ? Math.hypot(s.position.x, s.position.y, s.position.z) : 0));
-    const k = 90 / maxD;
-    const bp = new THREE.Vector3(birth.position.x * k, birth.position.y * k, birth.position.z * k);
-    camera.position.copy(bp.clone().add(new THREE.Vector3(70, 90, 110)));
-    controls.target.copy(bp);
-    controls.update();
+    if (!V3D) return;
+    V3D.showGalaxy();
     document.getElementById('hint').textContent = '双击恒星进入恒星系 · ESC 回退 · 双击「规划」单元格可编辑';
-    needsRender = true;
   }
 
-  function enterStarSystem(starId, highlightPid) {
+  function enterStarSystem(starId, highlightPid, selectStar) {
     const st = G.stars.find(s => s.id === starId);
-    if (!st) return;
-    currentStar = st;
-    groupGalaxy.visible = false;
-    if (groupSystem) scene.remove(groupSystem);
-    groupSystem = new THREE.Group();
-
-    // 中心恒星
-    const lum = Math.max(0.005, st.luminosity || 1);
-    const sr = starRadius(lum, st);
-    const sun = new THREE.Mesh(new THREE.SphereGeometry(sr, 48, 32),
-      makeStarMaterial(starColor(st), st.type === 'GiantStar' ? 0.75 : 0.15, st.type === 'GiantStar' ? 0.45 : 0.80));
-    groupSystem.add(sun);
-    const sunGlow = makeSunGlow(starColor(st), sr * 12);
-    groupSystem.add(sunGlow);
-    const sunLabel = makeLabel(st.name, '#ffffff', 44, 0.028);
-    sunLabel.position.set(0, sr * 1.7, 0);
-    groupSystem.add(sunLabel);
-
-    // 轨道归一化
-    const maxOrbit = Math.max(1, ...st.planets.map(p => p.orbit ? p.orbit.radius : 1));
-    const planetPos = {};
-    const planetQ = {};
-
-    st.planets.forEach(pl => {
-      if (!pl.orbit || pl.orbitAround > 0) return;   // 卫星不绕恒星，单独画（见下）
-      const pr = planetRadius(pl);
-      // 轨道距离开方压缩（外圈更密，与游戏星图观感一致），再套恒星下限
-      const Rn = Math.sqrt(pl.orbit.radius / maxOrbit) * 46;
-      const R = Math.max(Rn, sr * 1.5 + pr);
-      const inc = THREE.MathUtils.degToRad(pl.orbit.inclination || 0);
-      const lon = THREE.MathUtils.degToRad(pl.orbit.longitude || 0);
-      const phase = THREE.MathUtils.degToRad(pl.orbit.phase || 0);
-
-      // 轨道平面（与 DSP runtimeOrbitRotation 同序：AngleAxis(lon, up) * AngleAxis(inc, forward)）
-      const q = new THREE.Quaternion()
-        .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), lon))
-        .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), inc));
-
-      // 轨道带（内淡外亮）+ 中心基准细线
-      groupSystem.add(addOrbitBand(R, 46, q));
-      const pts = [];
-      for (let i = 0; i <= 96; i++) {
-        const a = i / 96 * Math.PI * 2;
-        pts.push(new THREE.Vector3(Math.cos(a) * R, 0, Math.sin(a) * R).applyQuaternion(q));
-      }
-      groupSystem.add(new THREE.Line(
-        new THREE.BufferGeometry().setFromPoints(pts),
-        new THREE.LineBasicMaterial({ color: ORBIT_COLOR, transparent: true, opacity: 0.35, depthWrite: false })
-      ));
-
-      // 行星位置（轨道平面内按 phase）
-      const base = new THREE.Vector3(Math.cos(phase) * R, 0, Math.sin(phase) * R).applyQuaternion(q);
-      const pColor = PLANET_COLOR[pl.type] ?? 0xb0b8c4;
-      const mat = new THREE.MeshBasicMaterial({
-        color: pColor,
-        transparent: !pl.scanned, opacity: pl.scanned ? 1 : 0.45,
-      });
-      const mesh = new THREE.Mesh(new THREE.SphereGeometry(pr, 24, 16), mat);
-      mesh.position.copy(base);
-      mesh.userData = { kind: 'planet', data: pl, star: st };
-      groupSystem.add(mesh);
-      pickables.push({ obj: mesh, kind: 'planet', data: pl });
-      planetPos[pl.id] = base.clone();
-      planetQ[pl.id] = q;
-
-      // 轨迹线（行星身后，一头浓一头淡）
-      groupSystem.add(addTrail(R, phase, q, pColor));
-
-      // 行星名标签（恒星系内全显示；按序号错开高度避免重叠）
-      const lbl = makeLabel(pl.name, pl.scanned ? '#dfe6f0' : '#7c8798', 32, 0.026);
-      lbl.position.copy(base).add(new THREE.Vector3(0, pr + 0.9 + (pl.number % 3) * 0.9, 0));
-      groupSystem.add(lbl);
-
-      // 规划标签
-      const rr = ROWS.find(x => x.pl.id === pl.id);
-      if (rr && rr.planText) {
-        const pl2 = makeLabel(rr.planText, rr.built ? '#37c46b' : '#4aa3ff', 26, 0.021);
-        pl2.position.copy(base).add(new THREE.Vector3(0, -pr - 1.4, 0));
-        groupSystem.add(pl2);
-      }
-    });
-
-    // 卫星（orbitAround > 0）：绘在母行星周围；轨道半径随母行星半径缩放，避免被气巨吞没
-    st.planets.forEach(pl => {
-      if (!pl.orbitAround) return;
-      const parentId = st.id * 100 + pl.orbitAround;   // orbitAround 是行星序号，不是 planetId
-      const parent = planetPos[parentId];
-      if (!parent) return;
-      const parentPl = st.planets.find(x => x.id === parentId);
-      const r2 = Math.max(planetRadius(parentPl || pl) * 2.4, 1.6);
-      const qm = planetQ[parentId] || new THREE.Quaternion();
-      const ang = THREE.MathUtils.degToRad(pl.orbit ? pl.orbit.phase : 0);
-      const off = new THREE.Vector3(Math.cos(ang) * r2, 0, Math.sin(ang) * r2).applyQuaternion(qm);
-      // 卫星轨道平面：同款外缘贴线、向内渐隐；平面取母行星轨道平面，中心在母行星
-      const moonBand = addOrbitBand(r2, 0, qm, 0.20);
-      moonBand.position.copy(parent);
-      groupSystem.add(moonBand);
-      // 卫星环（虚线感：细圆）
-      const pts = [];
-      for (let i = 0; i <= 48; i++) {
-        const a = i / 48 * Math.PI * 2;
-        const v = new THREE.Vector3(Math.cos(a) * r2, 0, Math.sin(a) * r2).applyQuaternion(qm).add(parent);
-        pts.push(v);
-      }
-      groupSystem.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),
-        new THREE.LineBasicMaterial({ color: ORBIT_COLOR, transparent: true, opacity: 0.45, depthWrite: false })));
-      const pr = MOON_RADIUS;
-      const mesh = new THREE.Mesh(new THREE.SphereGeometry(pr, 12, 9),
-        new THREE.MeshBasicMaterial({ color: PLANET_COLOR[pl.type] ?? 0xb0b8c4, transparent: !pl.scanned, opacity: pl.scanned ? 1 : 0.45 }));
-      mesh.position.copy(parent).add(off);
-      mesh.userData = { kind: 'planet', data: pl, star: st };
-      groupSystem.add(mesh);
-      pickables.push({ obj: mesh, kind: 'planet', data: pl });
-      const lbl = makeLabel(pl.name, pl.scanned ? '#dfe6f0' : '#7c8798', 26, 0.021);
-      lbl.position.copy(mesh.position).add(new THREE.Vector3(0, pr + 0.9, 0));
-      groupSystem.add(lbl);
-      const rr = ROWS.find(x => x.pl.id === pl.id);
-      if (rr && rr.planText) {
-        const pl2 = makeLabel(rr.planText, rr.built ? '#37c46b' : '#4aa3ff', 24, 0.019);
-        pl2.position.copy(mesh.position).add(new THREE.Vector3(0, -pr - 1.0, 0));
-        groupSystem.add(pl2);
-      }
-    });
-
-    scene.add(groupSystem);
-    const camDist = Math.max(70, 46 * 2.4);
-    camera.position.set(0, camDist * 0.85, camDist * 0.55);
-    controls.target.set(0, 0, 0);
-    controls.update();
-    document.getElementById('hint').textContent = `${st.name}　ESC 返回星系视图`;
-    needsRender = true;
+    if (!st || !V3D) return;
+    V3D.showSystem(starId, highlightPid, !!selectStar);
+    document.getElementById('hint').textContent = `${st.name}　ESC 返回星系视图 · 双击行星可聚焦`;
   }
 
-  function onPointerMove(ev) {
-    if (!renderer) return;
-    const rect = renderer.domElement.getBoundingClientRect();
-    mouse.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
-    mouse.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
-    raycaster.setFromCamera(mouse, camera);
-    const list = pickables.filter(p => p.obj.parent && p.obj.parent.visible !== false);
-    const hits = raycaster.intersectObjects(list.map(p => p.obj), false);
-    if (!hits.length) { tooltip.style.display = 'none'; return; }
-    const obj = hits[0].object;
-    const ud = obj.userData;
-    let text = '';
-    if (ud.kind === 'star') {
-      const st = ud.data;
-      const n = st.planets.length;
-      const scanned = st.planets.filter(p => p.scanned).length;
-      text = `${st.name}　${starTypeText(st)}　${n} 行星（已探索 ${scanned}）` +
-             (st.hiveCount ? `　巢穴 ${st.hiveCount}` : '') + (st.dyson ? `　戴森球 ${st.dyson.layers}层` : '');
-    } else {
-      const pl = ud.data;
-      const rr = ROWS.find(x => x.pl.id === pl.id);
-      text = `${pl.name}　${pl.themeName}` + (rr ? `　开阔度 ${pl.spaceLevel ?? '—'}` : '') +
-             (rr && rr.planText ? `　规划 ${rr.planText}` : '') + (pl.scanned ? '' : '　未探索');
-    }
-    tooltip.textContent = text;
-    tooltip.style.left = (ev.clientX - rect.left) + 'px';
-    tooltip.style.top = (ev.clientY - rect.top) + 'px';
-    tooltip.style.display = 'block';
-  }
-
-  function onClick(ev, dbl) {
-    if (!renderer) return;
-    const rect = renderer.domElement.getBoundingClientRect();
-    mouse.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
-    mouse.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
-    raycaster.setFromCamera(mouse, camera);
-    const list = pickables.filter(p => p.obj.parent && p.obj.parent.visible !== false);
-    const hits = raycaster.intersectObjects(list.map(p => p.obj), false);
-    if (!hits.length) return;
-    const ud = hits[0].object.userData;
-    if (ud.kind === 'star') {
-      if (dbl) enterStarSystem(ud.data.id, null);
-    } else if (ud.kind === 'planet') {
-      selectPlanet(ud.data.id, false);
-      if (dbl) enterStarSystem(ud.star.id, ud.data.id);
-    }
-  }
-
-  function sync3DSelection() { needsRender = true; }
-
-  function animate() {
-    requestAnimationFrame(animate);
-    controls.update();
-    renderer.render(scene, camera);   // 每帧渲染：滚轮/拖拽实时生效
-    needsRender = false;
-  }
+  function sync3DSelection() { if (V3D) V3D.setSelected(selectedPid); }
 
   // ============ 启动 ============
   (async () => {
@@ -935,9 +497,14 @@
     initControls();
     applyFilter();
     init3DToggle();          // 内部按 localStorage 决定是否初始化 3D（幂等，不会重复创建）
+    window.addEventListener('keydown', e => { if (e.key === 'Escape') showGalaxyView(); });
 
-    // 深链：#star=<id> 直接进入恒星系（便于分享/截图验证）
+    // 深链：#star=<id> 直接进入恒星系（便于分享/截图验证）；3D 被关闭时先打开
     const m = location.hash.match(/star=(\d+)/);
-    if (m) { enterStarSystem(+m[1], null); }
+    if (m) {
+      if (!V3D) { localStorage.setItem('hide3d', '0'); apply3DLayout(); }
+      const pm = location.hash.match(/planet=(\d+)/);      // 可选：直接聚焦到某颗行星
+      enterStarSystem(+m[1], pm ? +pm[1] : null);
+    }
   })();
 })();

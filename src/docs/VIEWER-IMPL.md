@@ -47,39 +47,43 @@ S2 初始生成（--seed --json）→ S3 规划（DspPlan，跑一次）→ 【�
 
 ## 2. 3D 规范
 
+> 2026-12-04 起 3D 渲染实现已从 `app.js` 抽到独立模块 **`Templates/star3d.js`**（`window.StarView3D.create({host,getGalaxy,getRows,onPickPlanet,onEnterStar})`），
+> `app.js` 只保留桥接（`init3D` / `apply3DLayout` / `showGalaxyView` / `enterStarSystem` / `selectStar` / `sync3DSelection`）。
+> 尺寸/配色/着色器的权威数值见 **§10**；本节只描述结构与交互。
+
 ### 星系视图（默认）
 
-> 尺寸/配色/轨道参数的权威数值见 **§9**（同一处维护，避免两段漂移）；本节描述结构与交互。
-
-- 恒星按 `stars[].position`（光年）布置，最大星距归一化到 90 世界单位；相机起点 = 出生星 +(70, 90, 110)
-- 恒星是 **sprite 色晕 + 锐利白核** 两层（`lum > 0.25` 才叠白核）：色晕 `gs = 1.2 + pow(lum,0.3)×2.6`、白核 `0.30×gs`
-- 颜色 = 光谱饱和色（O `0x66c8ff` / B `0x9fc0ff` / A `0xdfe8ff` / F `0xfff2d8` / G `0xffd75e` / K `0xff9d4d` / M `0xff6b3d`）；
-  **黑洞 = 紫红光球 `0xd94bff`（不是黑球）**、中子星紫蓝 `0x9a86ff`、白矮 `0xeaf2ff`、巨星按光谱（M/K 橙红 `0xff6a20`、B/A/O 用光谱色）
-- 恒星名标签：**出生星（白 `#ffffff`）+ 所有有已建行星（`hasFactory`）的恒星（绿 `#9fe3b8`）**，其余悬停显示
+- 恒星按 `stars[].position`（光年）布置，最大星距归一化到 90 世界单位；点精灵（锐核 + 光晕），颜色按光谱/类型
+- 恒星名标签全部创建，**每帧做屏幕空间 AABB 避让**（优先级：出生星 > 有已建行星 > 其他；悬停的恒星强制显示）
+- **不画任何状态环**：已建/有规划的蓝绿圈、戴森球的青双环、巢穴标记都按用户要求移除；
+  「已建」只由恒星名标签颜色体现（绿 `#9fe3b8`），巢穴只在进入恒星系后显示，戴森球在恒星系里以壳层示意
 - 悬停 tooltip：星名/类型/行星数/已探索数/巢穴数/戴森球层数
-- **双击恒星 → 恒星系视图**（相机 0.6s 过渡）
-- 已移除（10-31 重做，旧版残留勿再参考）：`6ly` 线框球壳、规划黄环、巢穴红环、出生星光环
+- **双击恒星 → 恒星系视图**（黑场淡入淡出 + 镜头 tween）
 
 ### 恒星系视图
 
-- 中心恒星：`starRadius`（§9）+ **ShaderMaterial 白热核心 + 菲涅尔边缘发光 + 表面噪声**（巨星噪声 0.75 呈斑驳）；
-  外加 Canvas 径向渐变日冕 sprite（仅恒星系视图）
-- 轨道：`AngleAxis(longitude, up) * AngleAxis(inclination, forward)`（与 `runtimeOrbitRotation` 同序），
-  半径用 `sqrt(orbR/maxOrbR)×46` 压缩；平面用 `RingGeometry`（外径 = R）+ `ShaderMaterial` 径向 alpha（外亮内透）
-- 行星：轨道平面内按 `phase` 取点；半径 = `sqrt(realRadius/200)`（气巨 ×10 → 约 2.0 倍）；
-  颜色按主题（Gas 青绿 `#7fe0b0` / Vocano 橙红 `#e0663f` / Ocean 青蓝 `#35b8c8` / Desert 土黄 `#d8a878` / Ice 白蓝 `#cfe8f5`）；身后带 110° 渐隐轨迹线
-- 卫星：`orbitAround > 0` 绕母行星画小轨道（平面取母行星轨道平面，alpha 0.20）
-- 规划文本标签挂行星旁（`铁块-0`，已建绿 / 未建蓝）；未探索行星暗色半透明
-- 点击行星 → 详情卡（名称/主题/开阔度/矿脉/规划/黑雾/已建）+ 表格滚动高亮
-- **ESC → 返回星系视图**；滚轮缩放、拖拽旋转
+- 中心恒星：程序化着色（米粒组织双频 fbm + 临边昏暗 + 色球边缘）+ 始终朝向相机的日冕面片；巨星更大更斑驳
+- 轨道：细线 `LineLoop`（顶点色，行星处最亮）+ 极淡的渐隐环带（逐像素 `atan`，避免 ±π 接缝）+ 行星身后短亮弧
+- 行星：程序化着色（22 个主题参数表 + 3D value noise fbm，无外部贴图）；中心恒星方向漫反射 + 观察方向补光
+  + 高光 + 菲涅尔大气边缘光 + 背面球壳大气外晕；熔岩裂纹用 fbm=0.5 等值线，冰盖带噪声纹理，气巨纬向条带 + 风暴斑
+- 卫星：**每颗独立轨道**（母体 = `orbitAround` 匹配的行星 `number`，语义见 §10），同一母体的卫星按 `orbit.radius`
+  升序依次外排，轨道面用卫星自己的 `inclination/longitude`；显示半径固定 0.38
+- 标签：无底框描边字，屏幕空间避让；偏移按屏幕尺寸换算成世界单位，始终贴在天体上/下方
+- 聚焦行星：镜头方向在 8 个候选里选第一个不被其它天体遮挡的向阳侧（`focusDir`）
+- 戴森球：无几何数据 → 画经纬线壳层，点亮比例 = `built/(built+empty)`（仅进度示意）
+- 巢穴：恒星名标签第二行红字 `◆ 巢穴 n`（`anchorBottom`）
+- 点击行星 → 详情卡 + 表格滚动高亮；**ESC → 返回星系视图**；滚轮缩放、拖拽旋转
+- 后处理：自写全屏 Bloom（不引入 EffectComposer），见 §10
 
 ### 联动
 
 | 动作 | 效果 |
 |---|---|
-| 表格双击行 | 切恒星系 + 高亮行星 + 详情卡 |
+| 表格双击行（非「恒星」列） | 切恒星系 + 选中并聚焦该行星 |
+| 表格双击「恒星」列 | 切恒星系 + **选中恒星本身**（不选行星） |
 | 3D 单击行星 | 表格滚动高亮 |
 | ESC | 恒星系 → 星系视图 |
+| 深链 | `#star=<恒星id>[&planet=<行星id>]` 直接进入恒星系（可带聚焦行星） |
 
 ## 3. 数据模型增量（S4b）
 
@@ -150,7 +154,7 @@ src\
 │   ├── Program.cs          CLI 解析 + 服务启动 + 打开浏览器
 │   ├── Renderer.cs         galaxy.json → galaxy-data.js；复制模板与 lib
 │   ├── Api.cs              静态文件 + /api/galaxy + /api/notes（HttpListener）
-│   ├── Templates\          index.html / app.js / style.css
+│   ├── Templates\          index.html / app.js / star3d.js / style.css
 │   └── lib\                three.min.js（r128 UMD）/ OrbitControls.js
 └── DspCore48\…             Merge.cs 扩字段（S4b）
 ```
@@ -220,6 +224,14 @@ src\
   （`apply3DLayout` 统一入口）；双击表格时若 3D 关闭则自动打开
 - 验证：dump DOM 确认 canvas=1、`#detail`/`#legend`/`#hint` 可见；截图确认详情面板与图例恢复（用户实测交互正常）
 
+**2026-12-04 / 12-05 3D 表现重写**（详见 §10）
+
+- 3D 渲染抽成 `Templates/star3d.js`（约 1300 行），`app.js` 943 → 498 行，只留桥接
+- 行星/恒星/背景全部**程序化着色**（无外部贴图），自写 HDR + Bloom 后处理（无新依赖、离线可用）
+- 卫星改为**每颗独立轨道**；修正 `orbitAround` 语义（母行星的 `number`，不是 planetId），不再有"卫星的卫星"
+- 总视图去掉全部状态环；巢穴标记只在恒星系里显示
+- 黑洞/中子星外观重做；表格双击「恒星」列改为选中恒星
+
 **待人工核对**（视觉细节，不影响功能）：1 号星（熔岩）标识是否易认、恒星系内标签重叠、
 轨道倾角/经度方向是否与游戏一致。
 
@@ -250,6 +262,10 @@ src\
   （精算仍必须 x86，存档解析不需要）
 
 ## 9. 2026-10-31 3D 尺寸/颜色重做（对照游戏星图截图）
+
+> ⚠️ **本节大部分结论已被 §10（2026-12-04/05 重写）覆盖**：行星不再是"按主题平涂纯色"而是程序化着色；
+> 黑洞不再是"紫红光球"而是黑视界 + 吸积盘；卫星轨道不再取母行星轨道平面、也没有"卫星 0.45"这一档；
+> 总视图的状态环全部移除。保留本节只为追溯当时的决策，**实现口径以 §10 为准**。
 
 **尺寸体系**（`app.js` 顶部常量）
 
@@ -289,3 +305,69 @@ src\
 - **同步移除**（旧文档残留，勿再参考）：`6ly` 线框球壳、规划黄环、巢穴红环、出生星光环
 
 **注意**：`Renderer` 从 `bin\...\Templates` 复制模板，改 `DspView\Templates` 后必须 **重新 build** 再跑 `DspView --galaxy`，否则 web 目录仍是旧版。
+
+## 10. 2026-12-04 / 12-05 3D 表现重写（对照《戴森球计划》星图）
+
+> 权威数值都在 `Templates/star3d.js` 顶部常量与各 shader 里，本节记录口径与结论，避免以后再踩同样的坑。
+
+**模块划分**
+
+- `star3d.js` 暴露 `window.StarView3D = { create }`；`create({host,getGalaxy,getRows,onPickPlanet,onEnterStar})`
+  返回 `{ resize, showGalaxy, showSystem, setSelected, currentStar, view, info:{hdr,msaa,bloom} }`
+- 三个文件都是普通 `<script>`（无 ES module、无 CDN），`file://` 直接可跑；three.js 仍是 r128 UMD
+
+**尺寸体系**
+
+- 行星：`planetRadius = sqrt(realRadius/200)`（普通 1.0、气巨 2.0）× `PLANET_SCALE = 1.5`
+- 卫星：固定 `MOON_RADIUS = 0.38`（数据里卫星 `radius` 也是 200，照搬会和行星一样大）
+- 恒星：`3.2 + log10(max(0.005,lum)+1)×1.2`；巨星 ×2.4；黑洞 3.0 / 中子星 2.2 / 白矮 2.6
+- 轨道：`sqrt(orbR/maxOrbR) × 46`，下限 `max(R, starR×1.5 + planetR)`
+- 卫星轨道：`r2 = max(parentR×1.75, 2.0) + slot × max(parentR×1.1, 1.25)`
+
+**`orbitAround` 语义（重要）**
+
+- 依据 `DspCore48\PlanetGen.cs`：`if (orbitAround == planets[i].number && planets[i].orbitAround == 0) orbitAroundPlanet = planets[i]`
+- 即 `orbitAround` 匹配的是**母行星的 `number` 字段**，不是 planetId 尾号（行星 id = `starId×100 + index + 1`，名字里的"X号星"来自 `index+1`，与 `number` 无关）
+- 母行星必须自己绕恒星 → **不存在"卫星的卫星"**；卫星的 `number` 与行星的 `number` 会重号，查找母体时必须先排除卫星
+- 全存档 31 颗卫星的母体全部是气态巨行星。例：蛇夫座36 的 3号星绕 2号星（冰巨星）、5号星绕 4号星（气态巨星）
+
+**着色**
+
+- 行星：22 个 `themeName` 主题参数表 + 3D value noise（5 octave fbm）；`probit` 查表把 `landPercent` 换算成海平面阈值；
+  受光 `lit = col × (0.05 + day × uLightColor + fill) + uLightColor × sp2 × day`，`fill = 0.16 × max(dot(N,V),0)`
+  （否则聚焦时看到的是背光面一片黑）
+- 恒星：米粒组织（双频 fbm 随时间翻腾）+ 临边昏暗 + 色球边缘 + 朝向相机的日冕面片
+- **黑洞**：视界球全黑 + `pow(1-mu,11)` 极细光子环；吸积盘内圈白热 → 橙 → 外圈暗红，
+  盘面法线取"与默认俯视视线近乎垂直"的方向（看到横跨黑洞的扁带，而不是一整张发光圆盘），多普勒不对称增亮；
+  外晕用 `uHollow` 把中心挖空，避免把视界染亮。黑洞本体半径 3.0
+  （试过引力透镜上下拱弧的 Interstellar 风格，**用户觉得丑，已删除**）
+- **中子星**：原版锥形喷流（`sr×0.36 → sr×0.05`，长 `sr×9`），沿长度**两端渐隐**
+  `smoothstep(0,0.48,uv.y) × (1-smoothstep(0.74,1,uv.y))`，绕竖直轴缓慢进动（0.6 rad/s）
+  - 坑：CylinderGeometry 的 `uv.y = 0` 在**远端**（粗的那头），旧 shader `pow(1-uv.y,2.2)` 让最粗的一端最亮，
+    于是两头各糊出一个亮团；进动到轴正对相机时屏幕上只剩一团（用户截图里的"上下两个白环"）。两端渐隐后消失
+  - 十字星芒试过，**用户不要，已删除**
+
+**后处理（自写，不引入 EffectComposer）**
+
+- HDR 半浮点场景 RT + MSAA 4x → 阈值预滤波（threshold 0.95 / knee 0.20）→ 5 级 down/up 模糊
+  → 合成（高光软肩 0.62、暗角、抖动）
+- 性能兜底：持续掉帧先关 MSAA，再降 pixelRatio
+
+**标签 / 拾取 / 镜头**
+
+- 标签每帧屏幕空间避让；恒星系标签用 `labelAnchors` 按距离换算世界偏移贴靠
+- 屏幕空间拾取 `pickAt`；镜头 `fly` tween + 黑场淡入淡出 `fadeThrough`；`focusDir` + `segPointDist` 避遮挡
+
+**总视图标记（现状）**
+
+- 一个状态环都不画（用户要求，蓝绿圈和戴森球青双环都删了）；`screenMin` / `addRing` 相关死代码已清理
+- 图例只剩「恒星 / 巢穴（进入恒星系后显示）」
+
+**验证方式**
+
+- `_scratch/view3d/`：`galaxy.json` + `puppeteer-core` + `shot2.js`（headless Chrome + swiftshader），
+  参数 `out/star/planet/dsf/clip/wheel/wait/eval`；`#star=<id>&planet=<pid>` 深链截图，控制台无报错
+- `dotnet build -c Debug` → `DspView.exe --galaxy <json>` 端到端生成 `web/` 后再截图
+- 教训：改模板文件不要用 `io.open(p,'w',newline='utf-8')`——`newline` 非法时 `open()` 会**先截断再抛错**，
+  曾把 `star3d.js` 清成 0 字节；用 Edit/Write 工具或 `newline='\n'`
+- 注意：`Renderer` 从 `bin\...\Templates` 复制模板，改 `DspView\Templates` 后必须重新 build 再跑 `DspView --galaxy`

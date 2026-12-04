@@ -76,7 +76,7 @@ S1 存档解析移植 → S2 初始生成 → S3 规划 → S4 存档融合 → 
     "name": "KiffaBoraelis 1号星", "nameSource": "save",
     "themeId": 1, "themeName": "地中海", "themeNameEn": "Mediterranean",  // 双写，防止中文名漂移
     "type": "Ocean", "isGasGiant": false,
-    "orbitAround": 0, "orbitIndex": 1,                        // orbitAround>0 = 卫星（该值为母行星 id）
+    "orbitAround": 0, "orbitIndex": 1,                        // orbitAround>0 = 卫星；该值 = 母行星的 number（不是 planetId）
     "orbit": { "radius": 1.0, "inclination": 0.0, "longitude": 0.0, "phase": 0.0 },
     "landPercent": 60.05, "temperature": 0.0,
     "scanned": true,                                          // 存档是否已扫描
@@ -261,15 +261,16 @@ out\39645113\
 - 交互：列排序、按恒星/主题/矿种筛选、双击行 → 3D 跳转并高亮
 - 储量显示做易读换算（亿 / 万；油单独按 /s 显示流速）
 
-**3D**（Three.js，本地 `three.min.js`）：
+**3D**（Three.js r128，本地 `three.min.js`；2026-12-04 起实现独立成 `Templates/star3d.js`）：
 
-- **星系视图（默认）**：按 `stars[].position` 摆 64 颗恒星；颜色按光谱；黑洞/中子星/巨星特殊标记；
-  恒星名悬浮标签；`distanceFromBirth ≤ 6ly` 高亮；鼠标悬停显示摘要
-- **双击恒星 → 进入恒星系视图**：相机过渡到该恒星；显示恒星本体 + 轨道环
-  （用 `orbit.radius/inclination/longitude/phase`）+ 行星小球（大小按 radius）；气巨用不同配色
+- **星系视图（默认）**：按 `stars[].position` 摆 64 颗恒星；颜色按光谱；黑洞/中子星/巨星特殊外观；
+  恒星名标签（屏幕空间避让）；鼠标悬停显示摘要；**不画任何状态环**（已建/规划/戴森球/巢穴的环都已移除）
+- **双击恒星 → 进入恒星系视图**：相机过渡到该恒星；显示恒星本体 + 轨道（`orbit.radius/inclination/longitude/phase`）
+  + 程序化着色的行星（无外部贴图）+ 卫星独立轨道；戴森球以壳层示意、巢穴以恒星名下的红字示意
 - **ESC 回退**到星系视图（相机过渡回原位）
-- 表格与 3D 双向联动：双击表格行 = 进入该行星所在恒星系并高亮该行星
-- 性能：64 恒星 + ~240 行星，普通 InstancedMesh/Line 即可，无需特殊优化
+- 表格与 3D 双向联动：双击表格行 = 进入该行星所在恒星系并选中该行星；**双击「恒星」列 = 进入并选中恒星本身**
+- 自写 HDR + Bloom 后处理（不引入 EffectComposer，无新依赖）
+- 详见 `VIEWER-IMPL.md` §2 / §10
 
 **验收**
 
@@ -290,7 +291,11 @@ out\39645113\
 5. **未扫描行星**：无名字、无剩余储量 —— 初始值与"未探索"标记必须保留，不能被融合逻辑清空
 6. **坐标系**：恒星是星系坐标（光年）；行星轨道参数是恒星系内单位。3D 两个视图分别用两套坐标
 7. **名称连接符**：中文行星名里的连接符/「号星」文本需从本地化表或实际存档确认后再定
-8. **Java 侧构建风险**：`dyson` 的父 POM 是私有 `私有父 POM`；
+8. **`orbitAround` 是母行星的 `number`，不是 planetId**：`PlanetGen.cs` 里
+   `orbitAround == planets[i].number && planets[i].orbitAround == 0` 才认作母体 —— 行星 id = `starId×100+index+1`，
+   名字里的"X号星"来自 `index+1`，与 `number` 无关；母体必须自己绕恒星，所以**没有"卫星的卫星"**。
+   卫星的 `number` 会和行星的 `number` 重号，查母体时要先排除卫星（3D 里曾据此画错卫星归属）
+9. **Java 侧构建风险**：`dyson` 的父 POM 是私有 `私有父 POM`；
    对拍时优先用本机已编译的 target 产物，不要试图从零 build
 
 ## 6. 不做的事（本方案范围外）
@@ -307,3 +312,5 @@ out\39645113\
 - 规划器模型：已按 `PLANNER-DESIGN.md` 重新设计落地（推流 + 40 槽净额 + 退火 + LNS），不再是 Java 版“一行星一基地”
 - 需求输入：已接入矩阵 10万/min + 戴森球配比（`DspPlan` 推流阶段），见 `PLANNER-IMPL.md`
 - `--serve`：已实现（`DspView --serve`，HttpListener），用于规划文本写回 `planNote`
+- 3D 表现：2026-12-04/05 重写（程序化着色 + 自写 Bloom + 卫星独立轨道 + 去掉总视图状态环 + 黑洞/中子星重做），
+  实现独立成 `Templates/star3d.js`，见 `VIEWER-IMPL.md` §10

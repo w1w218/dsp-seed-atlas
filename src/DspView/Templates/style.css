@@ -47,9 +47,11 @@ main.no3d #table-wrap { flex: 1 1 100%; border-right: 0; }
   padding: 2px 9px; cursor: pointer; font-size: 12px; }
 .btn:hover { border-color: var(--accent); }
 .btn.off { color: var(--fg-dim); }
-#three { flex: 1 1 auto; min-height: 200px; position: relative; overflow: hidden; background: radial-gradient(circle at 50% 40%, #131c2b 0%, #06090f 70%); }
+#three { flex: 1 1 auto; min-height: 200px; position: relative; overflow: hidden; background: #04070c; }
 #three canvas { display: block; position: absolute; top: 0; left: 0; }
-#three canvas { display: block; }
+/* 视图切换时的黑场过渡 */
+#three .fade3d { position: absolute; inset: 0; z-index: 4; background: #04070c; opacity: 0; pointer-events: none; transition: opacity .18s linear; }
+#three .fade3d.on { opacity: 1; }
 
 /* ---------- 表格 ---------- */
 table { border-collapse: separate; border-spacing: 0; width: max-content; min-width: 100%; }
@@ -125,6 +127,8 @@ td.vein .unm { color: var(--fg-dim); }
 .detail .row b { color: var(--fg); font-weight: 600; }
 .legend { flex: 0 0 auto; padding: 4px 10px; font-size: 11px; color: var(--fg-dim); border-top: 1px solid var(--line); background: var(--bg2); display: flex; gap: 12px; flex-wrap: wrap; }
 .legend .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 3px; }
+.legend .dot.ring { background: transparent; border: 1.5px solid; box-sizing: border-box; }
+.legend .dot.hive { background: #ff4a3a; border-radius: 1px; transform: rotate(45deg) scale(.85); }
 .hint { flex: 0 0 auto; padding: 4px 10px 6px; font-size: 11px; color: #5f6b7c; background: var(--bg2); }
 
 /* 3D 内的 HTML 提示 */

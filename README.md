@@ -32,11 +32,13 @@
 
 **浏览器：行星表 + 3D 星系视图**（左侧 27 列平铺表，右侧星系全景）
 
-![浏览器主视图](src/docs/images/main.png)
+![浏览器主视图](src/docs/images/main.jpg)
 
 双击恒星进入**恒星系视图**（轨道 / 行星 / 规划标签），ESC 返回：
 
-![恒星系视图](src/docs/images/system.png)
+![恒星系视图](src/docs/images/system.jpg)
+
+![恒星系视图2](src/docs/images/system2.jpg)
 
 **规划与矿量列**：已规划（蓝）/ 未规划（绿）/ 模型推算（白）/ 采空预警（红）；黑雾列按太空巢穴数着色：
 
