@@ -6,7 +6,7 @@
 目标：给定种子 → 输出每颗恒星/行星的完整信息，**含各星球真实资源数量（矿脉总储量）**——
 这是旧版 DspFindSeed 未实现的部分（作者在 readme 中说明"矿物数量涉及地形生成算法，未开放"）。
 
-## 一、完整计算链（已全部从反编译确认，ref\ref\decomp-full\）
+## 一、完整计算链（已全部从反编译确认，ref\decomp-full\）
 
 ```
 GameDesc(galaxySeed, starCount, ...)

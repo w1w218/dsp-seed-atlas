@@ -1,16 +1,20 @@
 ﻿# DSP 存档二进制格式（SAVE-FORMAT）
 
-权威参照：`ref\ref\decomp-full\` 反编译源码（GameSave / GameData / GameDesc / SpaceSector /
+权威参照：`ref\decomp-full\` 反编译源码（GameSave / GameData / GameDesc / SpaceSector /
 EnemyDFHiveSystem / PlanetFactory / 各组件类）。读写对称，读取顺序即写入顺序（BinaryReader/Writer）。
 
 实现：`DspCore48\SaveParser.cs`（头部+已扫描行星）、`DspCore48\HiveExtractor.cs`（黑雾太空巢穴）、
-`DspCore48\SaveExport.cs`（输出 CSV）。早期 python 解析见 `src\tools\parse_dsv.py`（历史）。
+`DspCore48\DysonExtractor.cs`（戴森球）、`DspCore48\FactoryExtractor.cs`（工厂段/地面基地/采集站）、
+`DspCore48\SpaceSectorExtractor.cs`（星体位置/火种坐标）、`DspCore48\SaveExport.cs`（输出 CSV）。
+早期 python 解析见 `src\tools\parse_dsv.py`（历史）。
 
 ## 0. 总览
 
 存档 = 顺序二进制流：`头部 + account + GameData（星系/行星/工厂/戴森球/黑雾）`。
 已逆向覆盖：头部、GameData 前段（gameDesc/scanned 行星）、黑雾太空巢穴（完整）、
-地面基地（结构已定位未实现）。玩家工厂/戴森球/星际物流等大段仅定位未解析。
+地面基地（`FactoryExtractor` 已实现，产出数量/单位数）、戴森球（层/节点/框架/壳）、
+工厂段（建筑检测 + 采集站 + 运行时矿脉 veinPool）。
+玩家工厂内部明细（配方/物流）与星际物流按需求不解析，仅保留实体数等汇总。
 
 ## 1. 头部（GameSave.SaveCurrentGame / LoadCurrentGame）
 
@@ -19,6 +23,7 @@ VFSAVE（6 字节魔法，0x56 46 53 41 56 45）
 fileSize（Int64，必须 == 文件长度）
 headerVersion（Int32，<4 拒绝）
 [ver>=7] isSandboxMode + isPeaceMode（2×bool）
+[ver>=8] isEnvDamageMode（bool，环境伤害模式；2026-12-05 新增）
 游戏版本 Major/Minor/Release（3×Int32）；[ver>=6] Build（Int32）
 gameTick（Int64）
 saveTime（Int64，DateTime.Ticks）
@@ -26,6 +31,10 @@ saveTime（Int64，DateTime.Ticks）
 [ver>=5] AccountData（4+4+8+s7：0/platform/userId/userName）+ clusterGeneration（UInt64）
 → GameData.Import
 ```
+
+**版本演变（2026-12-05 实测 146 个存档）**：`headerVersion 7 → 8`（游戏 `0.10.35.29151 → 0.10.35.29642`）。
+依据 ref 旧 DLL(10-15) 与新版 DLL(12-04) 反编译对比 `GameSave.Save/Load`：
+`hv8` 在 `isPeaceMode` 之后多写 `data.gameDesc.isEnvDamageMode`。
 
 ## 2. GameData.Import 序列（`GameData.cs:784`）
 
@@ -56,7 +65,7 @@ dysonSpheres：count（Int32，==starCount）+ 每星（Int32 0/1 → DysonSpher
 ## 3. gameDesc.Import（`GameDesc.cs:273`）
 
 ```
-num（Int32，当前 9）
+num（Int32，版本号；0.10.35.29642 起为 11，上一版 10）
 [>=3] creationTime（Int64）
 [>=5] [>=6: Major/Minor/Release/Build 4×Int32 | 否则 Build 1×Int32]
 galaxyAlgo、galaxySeed、starCount（3×Int32）
@@ -70,7 +79,17 @@ playerProto（Int32）
   aggressiveness / initialLevel / initialGrowth / initialColonize / maxDensity /
   growthSpeedFactor / powerThreatFactor / battleThreatFactor / battleExpFactor
 [>=9] goalLevel（Int32）
+[>=11] isDamageEnvMode + isEnvDamageMode（2×bool；2026-12-05 新增，实测 `01 00`）
 ```
+
+**num=11 的语义（反编译确认）**：`GameDesc.Import` 末尾 `if (num >= 11) { isDamageEnvMode = r.ReadBoolean();
+ isEnvDamageMode = r.ReadBoolean(); }`，`else` 分支默认 `isDamageEnvMode=true, isEnvDamageMode=false`。
+
+`GameDesc` 中这两个开关还参与其他逻辑（如种子展示名后缀、等级计算里的 `num4 += 400`），
+但**它们对行星生成的影响本文未逐一验证**。已知实测事实：同一存档从 hv7 升级到 hv8 后，
+201 号星（圆规座 40 1号星）`landPercent` 由 `85.18%` 变为 `87.02%`（`veinBias`/`birthPoint` 逐位不变）；
+用 ref 旧 DLL（10-15）建模得 85.18%（与 hv7 对得上），新版 DLL（12-04）得 87.02%（与 hv8 对得上），
+因此差异来自游戏版本而非解析。矿脉组数/储量对比未发现异常。
 
 **倍率**：`resourceMultiplier` 落盘；`oilAmountMultiplier` 是**计算属性**不落盘
 （`resourceMultiplier ≤ 0.1001 → 0.5，否则 1`）。生成矿脉时**普通矿 × resourceMultiplier、
@@ -300,11 +319,13 @@ player: planetId(Int32) + Player.Import → factoryCount(Int32) → factory×N �
 - `HashSystem.Import`（542）：num×8B + (bucketCount+1)×4B + bucketCount×8B —— **bucketCount 运行时静态，未初始化时未知**（需枚举 0..N 或运行时拿）
 - 实体池版本分支复杂（<=8 内联 vs >8 ReadMassive），池间无魔法标记 → **特征扫描候选**（版本+行星 id）噪音大，需 ImportRuntime+cursor 全链校验
 
-**实现路线（建议另起会话专注做）**：
+**实现路线（⚠️ 历史规划，已于 2026-10-23 全部完成，保留供追溯）**：
 - **FactoryExtractor.cs**（DspCore48）：顺序/特征定位 factoryCount → 逐 factory：前缀（版本/行星id/style/ImportRuntime/landed/hash）→ 三 cursor（B）→ 实体池（D：protoId 计数）→ 跳 prebuild/craft/enemy/vege/vein/ruin/cargo/power/factorySystem → enemySystem（地面基地完整，组件池模式复用 HiveExtractor）
-- 产出：`saveX-factory.csv`（行星id/entityCount/采集站数/地面基地数/bases 明细）
+- 产出：`saveX-factory.csv`（行星id/entityCount/采集站数/地面基地数/单位数）
 - 待读结构：Entity.Import + entityAnim/entitySign/entityConn（版本分支）、PrebuildData/CraftData/EnemyData/VegeData/VeinData/RuinData.Import、cargoContainer/cargoTraffic/factoryStorage/powerSystem/factorySystem/combatGroundSystem.Import、Player.Import（若走顺序解析）
-- **statistics/player 大段**：特征扫描法可绕过（候选用 ImportRuntime+cursor 链校验），顺序法则需解析
+- **statistics/player 大段**：最终采用“`factoryCount + ver==10 + pid` 定位 + 顺序解析”，未走特征扫描
+
+> 实际落地时的字段级 bug 与验证见下方「2026-10-23 实现完成」、2026-10-29 修复与 2026-12-02 补丁。
 
 ### 2026-10-23 实现完成（`DspCore48\FactoryExtractor.cs` 重构）
 
@@ -423,7 +444,14 @@ turrets.Import + shields.Import + units.Import（组件池同 §7）
 ```
 
 `bases` 池 = 该行星的**地面基地**（用户"母星 5 个基地"= 母星 factory.enemySystem.bases 5 个）。
-**未实现**：需解析 PlanetFactory.Import 前段（行星 id/entityCursor/enemySystem 位置，~440 行结构）。
+
+**实现（2026-10-23，`FactoryExtractor.cs`）**：`PlanetFactory.Import` 前段顺序解析已经打通
+（定位 → 前缀 → 实体池 → 十三个子段 → enemySystem），产出 `saveX-factory.csv` 的
+`地面基地数`（`bases.cursor - recycle - 1`）与 `单位数`。
+⚠️ `bases` 是 `ObjectPool<DFGBaseComponent>`（class 元素），**每槽前多一个 int32 槽位标记**
+（有元素写槽位号、空槽写 0），其余 6 池是 `DataPool<T>`（struct，无标记）；漏读会让后续
+connectors/replicators 全部错位（详见 §7.6 与 VIEWER-IMPL §8b）。
+基地明细（seed/等级/仇恨）按用户决策不展开，只保留数量。
 
 **建筑检测**（"行星有无建筑"）：`entityCount = entityCursor - entityRecycleCursor - 1 > 0`
 （PlanetFactory.cs:235）——同样在 PlanetFactory.Import 前段。
@@ -516,14 +544,17 @@ Rastaban II（1702）→ 铁 131583 / 铜 126306 / 钛 635438 / 石 2752065 / �
   写死 false，漏了游戏原版 GenerateVeins 的「资源极难（≤0.1x）时 resourceCoef 额外 ×0.7（且 >1 时 ^0.8）」；
   修复后模型 0.1x 与存档逐位一致（201 档 401 铁 137102/铜 968480/硅 1273751 全对上），
   未开采判定 0.1x 档同步可用；007 存档/模型1x = 0.07 = 0.1×0.7（0.056 旧记录即此）。
-- **戴森球（2026-10-21 已实现扫描+解析；恒星对应待攻）**：`DysonExtractor.cs` 扫球/层/节点/框架/壳
+- **戴森球（已实现扫描+解析；恒星对应已解决）**：`DysonExtractor.cs` 扫球/层/节点/框架/壳
   +建层数+在途火箭；真球判定=层数>1或有在建；层轨道区间公式已确认；母星=地中海行星所在恒星。
-  待办：swarm ~4KB 闭环、太阳帆数、旧档兼容（恒星对应已解决：starMap v3 两档验证通过）
+  starMap v3（`count==starCount` 段头 + 0/1 链 + swarm 头强校验）两档验证通过。
+  待办：swarm ~4KB 闭环、太阳帆数、旧档兼容
 - **地面基地（已实现 2026-10-23）**：`FactoryExtractor.cs` 顺序解析打通，产出 `saveX-factory.csv`
   地面基地数列；基地明细（seed/等级/仇恨）按用户决策不需要，只保留数量
 - **玩家工厂/星际物流**：按用户决策不解析明细，仅保留建筑检测（实体数）
 - **火种（已实现 + 已验证）**：DFTinderComponent 提取 + 位置/ETA（2026-10-23，_lastexit_ 档 30 个）
-- **headerVersion/gdVersion 兼容**：按用户决策不扩展，只用于当前版本（7/13）
+- **headerVersion/gdVersion 兼容**：只适配当前版本。已支持 `hv 4~8` / `gdVersion 13` / `gameDesc.num ≤ 11`
+  （2026-12-05 补 hv8/gd11）；更旧的档能读则读（hv5/hv7 实测可解析），更新版本需同步增分支。
+  解析失败时 `--header` 会输出实际 headerVersion 与异常原因（不再抛 NRE）
 - **采集站（✅ 2026-10-23）**：protoId 2105；**未开采矿组（✅ 2026-10-23）**：模型参照排序对比，
   my-save验证通过，后期档全已开采（黑雾采矿），判定口径待用户数据校准
 

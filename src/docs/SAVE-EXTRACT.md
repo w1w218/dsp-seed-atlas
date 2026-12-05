@@ -13,11 +13,11 @@
 
 规划工具两类都用：生成给"初始/理论"，存档给"当前/剩余"。
 
-## 存档权威读取路径（SaveParser v2 已实现）
+## 存档权威读取路径（SaveParser v3 已实现）
 
 ```
 GameSave.Load:
-  VFSAVE(6) + fileSize(8) + headerVersion(4) + [>=7: sandbox/peace(2)]
+  VFSAVE(6) + fileSize(8) + headerVersion(4) + [>=7: sandbox/peace(2)] + [>=8: isEnvDamageMode(1)]
   + 游戏版本(3~4 int) + tick(8) + 保存时间(8) + 缩略图(4+len)
   + [>=5: AccountData(4+4+8+s7) + clusterGeneration(8)]
 GameData.Import:
@@ -28,8 +28,9 @@ GameData.Import:
   + trashSystem(>=5) + factory×factoryCount + dysonSpheres + [>=10: spaceSector(黑雾)]
 ```
 
-SaveParser v2 已覆盖：头部全字段 + gameDesc（seed/starCount/资源倍率/themeIds/lcid）+ 黑雾战斗设置 +
-`ImportRuntimeData` 前的定位（gameTick 后 searchFrom）+ **多线程分块扫描** ImportScannedData 段。
+SaveParser v3 已覆盖：头部全字段（含 hv8 的 `isEnvDamageMode`）+ gameDesc（seed/starCount/资源倍率/
+themeIds/lcid/黑雾战斗设置/gd11 两个环境模式 bool）+ `ImportRuntimeData` 前的定位（gameTick 后 searchFrom）
++ **多线程分块扫描** ImportScannedData 段。
 
 ## 逐项数据规格
 
@@ -89,7 +90,7 @@ SaveParser v2 已覆盖：头部全字段 + gameDesc（seed/starCount/资源倍�
 
 ### 5. 矿脉：当前总储量 / 未开采储量（✅ 已有 + ✅ 未开采组 2026-10-23）
 
-- **来源**：`galaxy.ImportRuntimeData → planetData.ImportScannedData`（SaveParser v2 已实现）
+- **来源**：`galaxy.ImportRuntimeData → planetData.ImportScannedData`（SaveParser v3 已实现）
   - `landPercent/veinBias/birthPoint/birthRP0/1 + veinGroups[]`
   - `VeinGroup{type, pos, count, amount}`：**count=组内矿点簇数，amount=组当前剩余总储量**（开采后减少）
 - **当前总储量** = Σ amount（按矿种）——已有
@@ -127,7 +128,8 @@ SaveParser v2 已覆盖：头部全字段 + gameDesc（seed/starCount/资源倍�
     但游戏里只有 1 层真完成（壳体还在打太阳帆）→ 旧口径会误报「完成」
 - **验证（113-Z01-599）**：唯一真球 = Pishpai（O 型，index 59），10 层（5 有节点 5 空），
   层轨道 65250~74400，节点 1210/框架 2320/壳 1120 —— 与游戏内面板一致（用户确认）
-- **待办**：swarm 段 ~4KB 零填充未闭环；太阳帆数（不在当前需求内）；旧档兼容（用户明确不需要）
+- **待办**：swarm 段 ~4KB 零填充未闭环；太阳帆数（不在当前需求内）；旧档兼容（用户明确不需要）。
+  **恒星对应已于 2026-10-21 解决**（starMap v3：`count==starCount` 段头 + 0/1 链 + swarm 头强校验，两档验证）
 - **字段**：
   - `layerCount`（层数）；每层 `nodeCursor/nodeRecycle/frameCursor/frameRecycle/`
     `shellCursor/shellRecycle`（净数 = cursor - recycle - 1）

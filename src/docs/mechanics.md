@@ -1,6 +1,6 @@
 # 戴森球计划（DSP）内部机制逆向笔记
 
-来源：`ref\ref\decomp-full\`（ilspycmd 全量反编译，Assembly-CSharp.dll 8MB/2277 类）。
+来源：`ref\decomp-full\`（ilspycmd 全量反编译，Assembly-CSharp.dll 8MB/2277 类）。
 游戏版本：Unity 2022.3.62f3c1、Mono 托管，Assembly SHA-256 `ef3144...b1d8c`，MVID `4da04a9a-...-c1a2256c5347`。
 2026-10-18 整理（机制公式为 10-16 摸底，进度已随 P0-P2 完成更新）。核心类：`UniverseGen/StarGen/PlanetGen/PlanetAlgorithm/LDB/GameDesc`。
 
@@ -173,9 +173,9 @@ GameDesc(galaxySeed, starCount, galaxyAlgo, isRareResource, isInfiniteResource, 
   浮点精度边界已修复（2026-10-20）：根因 = DspSearcher 进程位宽（AnyCPU 默认 x64/SSE2 vs 验证基座 x86/x87）
   → CalcVerts 顶点 1 ulp → QueryHeight 临界翻转（3301/2403/1502）；`DspSearcher.csproj` 加 `PlatformTarget=x86`
   后对齐存档（3301 石 1,143,086、198 颗对拍仅剩母星 104 约定忽略），排查记录 `docs\FLOAT-NOTES.md`。
-- **后续进度（2026-10-21~25）**：存档解析扩展（戴森球/工厂/黑雾 189/189/relay/采集站/未开采）、快筛提速（DspFastScan 5.5×）、S2 galaxy.json（`--seed --json`）完成 —— 详见 `docs\README.md` 与 `docs\VIEWER-PLAN.md`（S1✅ S2✅，下一步 S3 规划）。
+- **后续进度（2026-10-21~25）**：存档解析扩展（戴森球/工厂/黑雾 189/189/relay/采集站/未开采）、快筛提速（DspFastScan 5.5×）、S2 galaxy.json（`--seed --json`）完成 —— 详见 `docs\README.md` 与 `docs\VIEWER-PLAN.md`（S1~S5 均已完成）。
 
-## 类文件索引（ref\ref\decomp-full\）
+## 类文件索引（ref\decomp-full\）
 
 - `UniverseGen.cs` / `StarGen.cs` / `PlanetGen.cs` / `PlanetAlgorithm.cs`（+`PlanetAlgorithm0~14.cs`）
 - `StarData.cs` / `PlanetData.cs` / `GalaxyData.cs` / `ThemeProto.cs` / `VeinProto.cs` / `VeinData.cs` / `VeinGroup.cs`

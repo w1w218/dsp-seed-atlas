@@ -143,7 +143,8 @@
   `saveX-dyson.csv`（每球 层数/总·已建/恒星对应）+ `saveX-dyson-layers.csv`（逐层明细）。
   恒星对应 starMap v3：dysonSpheres 0/1 链 + swarm 头强校验 + 层轨道区间兜底；
   验证（两档与游戏内一致）：599 → KiffaBoraelis(0)+Pishpai(59)、w1wold3 → 母星 1 层球 + Agena 6 层等 4 球。
-  待办：swarm ~4KB 闭环、太阳帆数、假球剔除、旧档兼容、「设计总量」字段（见 SAVE-FORMAT §7.5/§9）
+  待办：swarm ~4KB 闭环、太阳帆数、旧档兼容、「设计总量」字段（见 SAVE-FORMAT §7.5/§9）；
+  假球剔除与恒星对应均已解决（真球判定 = 层数>1 或有在建层，starMap v3 两档验证）
 - ✅ **快筛并发 OOM + 精算断点续算**（2026-10-21）：`UniverseGen` 静态共享数组
   （tmp_poses/tmp_drunk/tmp_state）改线程内局部（修复多线程 CreateGalaxyLight 并发“集合已修改”大面积异常）；
   精算独立线程 `--refine-threads`（默认 8，x86 内存）；行星建模数据提取后释放（精算 OOM）；

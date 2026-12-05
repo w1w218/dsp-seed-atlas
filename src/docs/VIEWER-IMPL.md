@@ -17,6 +17,10 @@ S2 初始生成（--seed --json）→ S3 规划（DspPlan，跑一次）→ 【�
 
 ## 1. 列规范（27 列，按顺序）
 
+> **27 列 = 视觉列数**（#1~#27）。DOM 侧 #1~#3 合并成 **1 个 `td[data-k="star"]`**（带 `rowspan`，内部用 `<br>`
+> 分三行），所以 `app.js` 的 `COLS` 数组实际是 **25 项**（11 顶层 + `VEINS.map` 展开的 14 矿）。
+> 改列时两处都要对得上，别只数 `COLS.length`。
+
 | # | 列 | 内容 | 空值规则 |
 |---|---|---|---|
 | 1 | 恒星 | 存档中文恒星名 | — |
@@ -221,7 +225,8 @@ src\
 
 **2026-10-29 UI 调整**
 
-- 3D 显隐开关（工具栏「3D 开/关」）：关闭时表格占满全宽，状态存 `localStorage`，3D 懒初始化（关闭时不建渲染器）
+- 3D 显隐开关（工具栏「3D 开/关」）：关闭时表格占满全宽，状态存 `localStorage`，3D 懒初始化（关闭时不建渲染器）；
+  **关闭时同时停渲染循环**（2026-12-05 修，见 §11）
 - 恒星 3 列（恒星/类型/光度）合并为 rowspan 单元格：1 个行星只显名；≥2 个行星显 名/类型/光度 三行
 - 黑雾列改 6 级实色（`#3a1f1c → #c03a24`，6 级内描边），巢穴数 1~6 层次明显
 - 恒星列 + 行星名列横向滚动冻结（用 `td.star-frozen`/`td.name-frozen` 类名而非 `nth-child`，避免 rowspan 后续行错位；表格 `width: max-content` 保证冻结偏移准确）
@@ -397,3 +402,45 @@ src\
 - 教训：改模板文件不要用 `io.open(p,'w',newline='utf-8')`——`newline` 非法时 `open()` 会**先截断再抛错**，
   曾把 `star3d.js` 清成 0 字节；用 Edit/Write 工具或 `newline='\n'`
 - 注意：`Renderer` 从 `bin\...\Templates` 复制模板，改 `DspView\Templates` 后必须重新 build 再跑 `DspView --galaxy`
+
+## 11. 2026-12-05 修复：3D 关闭后点表格卡顿
+
+**症状**（用户报告）：3D 开时一切正常；关掉 3D 后点表格行有明细的卡顿感。
+
+**根因**：`main.no3d #side { display: none }` 只是隐藏了面板，**`star3d.js` 的 `requestAnimationFrame(frame)` 循环没有停**。
+关闭后 `#three` 尺寸变 0，但每帧仍在跑：
+
+- `composer.render()` —— 场景渲染 + 5 级降采样/Bloom 合成
+- `declutterLabels()` —— 每帧把所有标签投影到屏幕并做 O(n²) 矩形重叠检测
+- 243 个 `labelAnchors` 的位置重算
+
+这些持续占用主线程，点击事件要排队，于是“点一下卡一下”。
+实测（headless + swiftshader，hook WebGL `drawElements/drawArrays`）：
+
+| 状态 | 每秒绘制调用 | 点击→布局 |
+|---|---|---|
+| 3D 开（旧） | 440 | 1.93ms |
+| **3D 关（旧）** | **7462**（canvas 0×0 空转，反而更费） | 0.77ms |
+| 3D 关（新） | **0** | 0.55ms |
+
+注意“点击→布局”本身一直很快 —— 卡顿来自**持续的后台渲染抢占调度**，不是单次点击的计算量。
+
+**修复**（两处，改动很小）：
+
+- `star3d.js`：新增 `setActive(on)` 接口。`frame()` 里把 rAF 句柄存进 `rafId`；
+  `setActive(false)` 时 `cancelAnimationFrame`；`setActive(true)` 时重置 `last/slowFrames/frameCount`、
+  `resize()`（下一帧再量一次，因为面板刚从 `display:none` 变可见时 `clientWidth` 还没结算）、
+  **补一次 `applySelection()`**（暂停期间 `setSelected` 只存了 `selectedPid`，不补会丢选中框）
+- `app.js`：`apply3DLayout()` 在 `off` 分支调 `V3D.setActive(false)`，打开分支调 `setActive(true)`；
+  `init3D()` 末尾按当前布局同步一次；删掉已无用的 `resize3D()`
+
+**验证**（`_scratch/view3d/perf3d.js` + `check_switch.js`）：
+
+- 3D 关 → 绘制调用 **7462 → 0**；重开 → 恢复（~500 次/秒，canvas 706×737）
+- 以「3D 关」启动：不建 canvas（懒初始化）；关→点表格→重开：选中态保持
+- 3D 关时双击表格行：自动打开 3D 并进入恒星系（原有行为不变）
+- 表格点击的选中/详情在三种状态下全部正确，无页面错误；星系/恒星系截图正常
+
+**教训**：`display: none` 不等于“停止工作”。任何常驻的 rAF 循环都必须有显式的启停开关，
+否则隐藏的 canvas 会以极小尺寸高频空转，既费电又抢主线程。
+

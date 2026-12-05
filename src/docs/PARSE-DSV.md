@@ -1,7 +1,9 @@
 # DSP 存档解析（src\tools\parse_dsv.py + DspFindSeed-3.1 --save）
 
 > ⚠️ **历史文档（2026-10-21）**：存档结构知识已沉淀到 `docs\SAVE-FORMAT.md`（权威参考）；
-> 权威解析器为 `DspCore48\SaveParser.cs`（流式+多线程，`DspSearcher --save`），本页为早期 python 解析笔记。
+> 权威解析器为 `DspCore48\SaveParser.cs`（流式+多线程）。当前日常入口是 **`DspSave`**（net8 x64，
+> `--save`/`--merge`/`--header`），`DspSearcher --save`（net48 x86）限 ≤256MB 且黑雾/戴森球段在本机
+> 实测有异常，已不作为推荐路径。本页为早期 python 解析笔记，**hv8 未适配**。
 
 用途：读取 `.dsv` 存档，验证 DspSeedFinder 生成器的结果（星表/陆海比/矿脉储量）。
 
@@ -62,4 +64,7 @@ python src\tools\compare_save_model.py _scratch\save-clean-planets.csv _scratch\
 
 - 未扫描行星无存档数据（存档只记录玩家登陆过的行星；198/235）
 - 存档 amount = 当前剩余储量（未开采时=初始；开采后变小）——对拍用未开采行星或开盘新档
-- 存档版本升级（headerVersion>7 或 GameData 版本变化）需同步更新解析器
+- 存档版本升级（`headerVersion` 或 GameData 版本变化）需同步更新解析器。
+  **已发生一次**：2026-12-05 游戏 0.10.35.29642 把 `headerVersion` 7→8、`gameDesc.num` 10→11
+  （新增 `isEnvDamageMode`/`isDamageEnvMode`），`SaveParser.cs` 已适配；详见 `SAVE-FORMAT.md §1/§3`。
+  当前支持 `hv 4~8`；`parse_dsv.py`（本页所述 Python 版）**未适配 hv8**，仅供早期存档参考。
