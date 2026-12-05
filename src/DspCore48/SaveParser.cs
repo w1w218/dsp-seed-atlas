@@ -9,11 +9,18 @@ using System.Threading.Tasks;
 namespace DspCore
 {
     /// <summary>
-    /// DSP 存档解析器 v2（按游戏 GameSave.Load + GameData.Import + ImportScannedData 权威序列）：
+    /// DSP 存档解析器 v3（按游戏 GameSave.Load + GameData.Import + ImportScannedData 权威序列）：
     /// 流式读取（不整文件入内存，x86 进程可解析 888MB 大档）+ 多线程分块扫描已扫描行星段。
     /// 头部字段：VFSAVE 魔法 / fileSize / headerVersion / sandbox / peace / 游戏版本 / tick / 时间 /
     /// 缩略图 / account / GameData(gdVersion/patch/account/gameName/gameDesc/tick)。
     /// ScannedPlanet：landPercent + veinBias + birthPoint + birthRP0/1 + VeinGroup[]。
+    ///
+    /// 版本演进（v3 = 支持 0.10.35.29642 / hv8，2026-12-05 实测 146 个存档）：
+    ///   hv7 → hv8：头部 isPeaceMode 之后 +isEnvDamageMode(bool)；
+    ///   gameDesc.num 10 → 11：goalLevel 之后 +isDamageEnvMode + isEnvDamageMode（2×bool）。
+    ///   依据：ref 旧 DLL(10-15) vs 新版 DLL(12-04) 反编译对比 GameSave.Save/Load 与 GameDesc.Import。
+    ///   注：isDamageEnvMode/isEnvDamageMode 同时影响行星生成（isEnvDamageMode 时资源量 ×(0.5+0.1×等级)），
+    ///   因此旧存档升级到新版后陆海比可能变化（如 201 号星 85.18% → 87.02%），那是游戏行为而非解析错误。
     /// </summary>
     public static class SaveParser
     {
@@ -36,6 +43,10 @@ namespace DspCore
             public int patch;
             public bool isSandboxMode;
             public bool isPeaceMode;
+            /// <summary>环境伤害模式（hv8/gd11 新增，影响行星生成与资源量）。</summary>
+            public bool isEnvDamageMode;
+            /// <summary>旧称（GameDesc.isDamageEnvMode，gd11 落盘；与 isEnvDamageMode 成对）。</summary>
+            public bool isDamageEnvMode;
             public int gameMajor, gameMinor, gameRelease, gameBuild;
             public long gameTick;
             public long saveTimeTicks;
@@ -44,6 +55,8 @@ namespace DspCore
                 combatInitialColonize, combatMaxDensity;
             public long searchFrom;      // GameData 段内 gameTick 之后（scanned 段可能出现的起点）
             public bool headerOk;
+            /// <summary>解析失败原因（仅 headerOk=false 时有值，用于上层给出明确报错而不是 NRE）。</summary>
+            public string headerError;
         }
 
         public class ScannedPlanet
@@ -85,6 +98,8 @@ namespace DspCore
                     sd.isSandboxMode = br.ReadBoolean();
                     sd.isPeaceMode = br.ReadBoolean();
                 }
+                // hv8（0.10.35.29642 起）：isEnvDamageMode（环境伤害模式，影响行星生成/资源量）
+                if (sd.headerVersion >= 8) sd.isEnvDamageMode = br.ReadBoolean();
                 sd.gameMajor = br.ReadInt32();
                 sd.gameMinor = br.ReadInt32();
                 sd.gameRelease = br.ReadInt32();
@@ -141,13 +156,17 @@ namespace DspCore
                     br.ReadSingle(); br.ReadSingle(); br.ReadSingle(); br.ReadSingle();
                 }
                 if (gd >= 9) br.ReadInt32();               // goalLevel
+                // gd>=11（hv8）：isDamageEnvMode + isEnvDamageMode（2×bool，实测 01 00 = true/false）
+                if (gd >= 11) { sd.isDamageEnvMode = br.ReadBoolean(); sd.isEnvDamageMode = br.ReadBoolean(); }
                 sd.gameTick = br.ReadInt64();              // GameData 内 tick（与头部一致）
                 sd.searchFrom = s.Position;
                 sd.headerOk = true;
                 return sd;
             }
-            catch
+            catch (Exception ex)
             {
+                // 存下原因，供上层区分“版本太新”与“文件损坏”（headerOk=false 时对外仍返回 null，语义不变）
+                sd.headerError = $"{ex.GetType().Name}: {ex.Message}";
                 return sd.headerOk ? sd : null;
             }
             finally

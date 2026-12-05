@@ -51,6 +51,21 @@ public static class Program
                 using (var fs = File.OpenRead(header))
                 {
                     var sd = SaveParser.ParseHeader(fs);
+                    if (sd == null || !sd.headerOk)
+                    {
+                        // 区分“格式不兼容”与“文件太小/损坏”，避免一律抛 NRE
+                        int hv = 0;
+                        try
+                        {
+                            fs.Position = 14;
+                            using (var br = new BinaryReader(fs, System.Text.Encoding.UTF8, leaveOpen: true))
+                                hv = br.ReadInt32();
+                        }
+                        catch { }
+                        string why = sd != null && !string.IsNullOrEmpty(sd.headerError) ? $"：{sd.headerError}" : "";
+                        Console.WriteLine($"头部解析失败: headerVersion={hv}（当前支持 4~8）{why}");
+                        return 1;
+                    }
                     Console.WriteLine(JsonConvert.SerializeObject(new
                     {
                         gameName = sd.gameName,
@@ -59,6 +74,8 @@ public static class Program
                         resourceMultiplier = sd.resourceMultiplier,
                         gameTick = sd.gameTick,
                         starNameLCID = sd.starNameLCID,
+                        headerVersion = sd.headerVersion,
+                        isEnvDamageMode = sd.isEnvDamageMode,
                     }));
                 }
                 return 0;
