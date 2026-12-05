@@ -1549,9 +1549,13 @@ void main(){
     }
 
     // ---- 渲染循环 ----
+    // active=false 时完全停掉（3D 面板被隐藏时仍然满帧渲染会和白屏竞争主线程，
+    // 导致关闭 3D 后点表格有卡顿感 —— 见 app.js apply3DLayout）
+    let active = true;
+    let rafId = 0;
     let last = performance.now(), slowFrames = 0, frameCount = 0;
     function frame(now) {
-      requestAnimationFrame(frame);
+      rafId = requestAnimationFrame(frame);
       const dt = Math.min(0.1, (now - last) / 1000);
       last = now;
       uTime.value += dt;
@@ -1632,13 +1636,35 @@ void main(){
     pickList = galaxyPicks;
     resize();
     window.addEventListener('resize', resize);
-    requestAnimationFrame(frame);
+    rafId = requestAnimationFrame(frame);
+
+    /** 开/关渲染循环（3D 面板隐藏时必须关掉：否则每帧仍在跑 composer.render + 标签避让） */
+    function setActive(on) {
+      on = !!on;
+      if (on === active) return;
+      active = on;
+      if (!on) {
+        if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+        return;
+      }
+      // 恢复：重置计时基准，避免暂停期间累积出一个巨大的 dt
+      last = performance.now();
+      slowFrames = 0; frameCount = 0;
+      // 面板刚从 display:none 变回可见时 clientWidth 可能还没结算，下一帧再量一次
+      resize();
+      requestAnimationFrame(resize);
+      // 暂停期间 setSelected 只存了 selectedPid（没跑投影）→ 恢复时补一次，否则选中框丢失
+      applySelection();
+      rafId = requestAnimationFrame(frame);
+    }
 
     return {
       resize,
+      setActive,
       showGalaxy,
       showSystem,
-      setSelected(pid) { selectedPid = pid; applySelection(); },
+      // 3D 关闭时表格选中不需要回传 3D（省掉 pickList.find + 投影 + 标签重算）
+      setSelected(pid) { selectedPid = pid; if (active) applySelection(); },
       setTimeScale(k) { timeScale = Math.max(0, +k || 0); },
       get timeScale() { return timeScale; },
       get currentStar() { return currentStar; },

@@ -443,6 +443,9 @@
       onPickPlanet: pid => selectPlanet(pid, false),
       onEnterStar: (starId, pid) => enterStarSystem(starId, pid),
     });
+    // 已保存的状态是「3D 关」时：不能一开始就满速跑渲染（本函数只在需要 3D 时调用，
+    // 但深链/双击跳转会先 apply3DLayout 打开，这里保持与当前布局一致）
+    V3D.setActive(!document.querySelector('main').classList.contains('no3d'));
     // 时间流速（行星公转 / 自转）：默认 ×20（1 现实秒 = 20 游戏秒）
     const sp = document.getElementById('speed');
     if (sp) {
@@ -454,8 +457,6 @@
       '<span><i class="dot hive"></i>巢穴（进入恒星系后显示）</span>';
   }
 
-  function resize3D() { if (V3D) V3D.resize(); }
-
   /** 应用 3D 显隐状态（关闭时表格占满全宽；打开时懒初始化） */
   function apply3DLayout() {
     const off = localStorage.getItem('hide3d') === '1';
@@ -463,7 +464,14 @@
     const btn = document.getElementById('toggle3d');
     btn.classList.toggle('off', off);
     btn.textContent = off ? '3D 关' : '3D 开';
-    if (!off) { if (!V3D) init3D(); else requestAnimationFrame(resize3D); }
+    if (off) {
+      // 关键：只是 display:none 并不停渲染循环，canvas 变 0 尺寸后每帧仍在跑
+      // composer.render + 标签避让，抢主线程 → 点表格有卡顿感。这里直接暂停。
+      if (V3D) V3D.setActive(false);
+      return;
+    }
+    if (!V3D) init3D();
+    else V3D.setActive(true);
   }
 
   function init3DToggle() {
