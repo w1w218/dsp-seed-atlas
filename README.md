@@ -38,6 +38,10 @@
 
 ![恒星系视图2](src/docs/images/system2.jpg)
 
+![恒星系视图2](src/docs/images/system3.jpg)
+
+![恒星系视图2](src/docs/images/system4.jpg)
+
 **规划与矿量列**：已规划（蓝）/ 未规划（绿）/ 模型推算（白）/ 采空预警（红）；黑雾列按太空巢穴数着色：
 
 ![规划与矿量](src/docs/images/plan.png)
