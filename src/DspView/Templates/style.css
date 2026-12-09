@@ -37,18 +37,48 @@ header { flex: 0 0 auto; border-bottom: 1px solid var(--line); background: var(-
 #toolbar label { color: var(--fg-dim); font-size: 12px; display: flex; align-items: center; gap: 3px; }
 .count { margin-left: auto; color: var(--fg-dim); font-size: 12px; }
 
+/* ---------- 顶部页签 ---------- */
+#tabs { display: flex; gap: 2px; padding: 0 10px; background: var(--bg2); border-bottom: 1px solid var(--line); }
+.tab {
+  background: transparent; color: var(--fg-dim); border: 0; border-bottom: 2px solid transparent;
+  padding: 7px 14px; font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.tab:hover { color: var(--fg); }
+.tab.active { color: var(--accent); border-bottom-color: var(--accent); background: var(--bg); }
+.hidden { display: none !important; }
+
 /* ---------- 主体 ---------- */
 main { flex: 1 1 auto; display: flex; min-height: 0; }
 #table-wrap { flex: 1 1 58%; overflow: auto; border-right: 1px solid var(--line); }
 #side { flex: 1 1 42%; display: flex; flex-direction: column; min-width: 320px; }
-main.no3d #side { display: none; }
-main.no3d #table-wrap { flex: 1 1 100%; border-right: 0; }
+#pane-map.no3d #side { display: none; }
+#pane-map.no3d #table-wrap { flex: 1 1 100%; border-right: 0; }
 .btn { background: var(--bg3); color: var(--fg); border: 1px solid var(--line); border-radius: 4px;
   padding: 2px 9px; cursor: pointer; font-size: 12px; }
 .btn:hover { border-color: var(--accent); }
 .btn.off { color: var(--fg-dim); }
 #three { flex: 1 1 auto; min-height: 200px; position: relative; overflow: hidden; background: #04070c; }
 #three canvas { display: block; position: absolute; top: 0; left: 0; }
+
+/* ---------- 宇宙讯息页 ---------- */
+#pane-cosmic { flex-direction: column; overflow: auto; }
+#cosmic-wrap { padding: 10px 14px 24px; }
+#cosmic-head {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  padding-bottom: 8px; margin-bottom: 6px; border-bottom: 1px solid var(--line);
+}
+#cosmic-summary { font-weight: 600; color: var(--accent); }
+#cosmic-head label { color: var(--fg-dim); font-size: 12px; display: flex; align-items: center; gap: 4px; }
+.hint-inline { color: #6a7688; font-size: 11px; margin-left: auto; }
+#cosmic-tbl { width: 100%; }
+#cosmic-tbl tbody tr.found td { opacity: .5; }
+#cosmic-tbl tbody tr.found .st { color: var(--green); }
+#cosmic-tbl .st { color: var(--yellow); }
+#cosmic-tbl td.c-pos { font-variant-numeric: tabular-nums; color: var(--fg-dim); font-size: 12px; }
+#cosmic-tbl td.c-ly { text-align: left; font-variant-numeric: tabular-nums; }
+#cosmic-tbl td.c-birth { color: #ffd88a; font-weight: 600; }
+#cosmic-tbl td.c-loot { color: #9ecbf5; }
+#cosmic-tbl tbody tr:hover td { background: #16202e; }
 /* 视图切换时的黑场过渡 */
 #three .fade3d { position: absolute; inset: 0; z-index: 4; background: #04070c; opacity: 0; pointer-events: none; transition: opacity .18s linear; }
 #three .fade3d.on { opacity: 1; }

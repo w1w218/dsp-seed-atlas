@@ -1,13 +1,16 @@
 using System;
 using System.IO;
 using System.Text;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
 namespace DspView;
 
-/// <summary>把 galaxy.json 渲染为 web\ 目录（模板 + lib + galaxy-data.js）。</summary>
+/// <summary>把 galaxy.json 渲染为 web\ 目录（模板 + lib + galaxy-data.js）。
+/// 可选 cosmic（DspSave --cosmic 的输出）一并注入 window.COSMIC。</summary>
 public static class Renderer
 {
-    public static string Build(string galaxyPath)
+    public static string Build(string galaxyPath, string cosmicPath = null)
     {
         string jsonPath = Path.GetFullPath(galaxyPath);
         string dir = Path.Combine(Path.GetDirectoryName(jsonPath) ?? ".", "web");
@@ -25,9 +28,20 @@ public static class Renderer
 
         // 数据：window.GALAXY = {...};  —— file:// 下用 <script src> 加载（fetch 会被 CORS 拦）
         string json = File.ReadAllText(jsonPath);
-        File.WriteAllText(Path.Combine(dir, "galaxy-data.js"),
-            "window.GALAXY = " + json + ";\n", new UTF8Encoding(false));
+        var sb = new StringBuilder();
+        sb.Append("window.GALAXY = ").Append(json).Append(";\n");
 
+        if (!string.IsNullOrEmpty(cosmicPath) && File.Exists(cosmicPath))
+        {
+            string cj = File.ReadAllText(cosmicPath);
+            sb.Append("window.COSMIC = ").Append(cj).Append(";\n");
+        }
+        else
+        {
+            sb.Append("window.COSMIC = null;\n");
+        }
+
+        File.WriteAllText(Path.Combine(dir, "galaxy-data.js"), sb.ToString(), new UTF8Encoding(false));
         return dir;
     }
 }

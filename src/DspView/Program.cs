@@ -10,24 +10,25 @@ public static class Program
 {
     public static int Main(string[] args)
     {
-        string galaxy = null; int port = 8765; bool serve = false;
+        string galaxy = null; int port = 8765; bool serve = false; string cosmic = null;
         for (int i = 0; i < args.Length; i++)
         {
             switch (args[i])
             {
                 case "--galaxy": galaxy = args[++i]; break;
+                case "--cosmic": cosmic = args[++i]; break;
                 case "--serve": serve = true; break;
                 case "--port": port = int.Parse(args[++i]); break;
                 case "-h": case "--help":
-                    Console.WriteLine("用法: DspView --galaxy <galaxy.json> [--serve] [--port 8765]");
+                    Console.WriteLine("用法: DspView --galaxy <galaxy.json> [--cosmic <cosmic.json>] [--serve] [--port 8765]");
                     return 0;
                 default: Console.WriteLine($"未知参数 {args[i]}"); return 1;
             }
         }
-        if (galaxy == null) { Console.WriteLine("用法: DspView --galaxy <galaxy.json> [--serve] [--port 8765]"); return 1; }
+        if (galaxy == null) { Console.WriteLine("用法: DspView --galaxy <galaxy.json> [--cosmic <cosmic.json>] [--serve] [--port 8765]"); return 1; }
         if (!File.Exists(galaxy)) { Console.WriteLine($"不存在: {galaxy}"); return 1; }
 
-        string webDir = Renderer.Build(galaxy);
+        string webDir = Renderer.Build(galaxy, cosmic);
         Console.WriteLine($"已生成: {webDir}");
         if (!serve) return 0;
 

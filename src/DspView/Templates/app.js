@@ -445,12 +445,23 @@
     });
     // 已保存的状态是「3D 关」时：不能一开始就满速跑渲染（本函数只在需要 3D 时调用，
     // 但深链/双击跳转会先 apply3DLayout 打开，这里保持与当前布局一致）
-    V3D.setActive(!document.querySelector('main').classList.contains('no3d'));
+    V3D.setActive(!document.getElementById('pane-map').classList.contains('no3d'));
     // 时间流速（行星公转 / 自转）：默认 ×20（1 现实秒 = 20 游戏秒）
     const sp = document.getElementById('speed');
     if (sp) {
       V3D.setTimeScale(+sp.value);
       sp.addEventListener('change', () => V3D.setTimeScale(+sp.value));
+    }
+    // 宇宙讯息标记：恢复上次选择（默认不显示）
+    const fc = document.getElementById('f-cosmic');
+    if (fc) {
+      const saved = localStorage.getItem('cosmicMode') || 'off';
+      fc.value = saved;
+      V3D.setCosmicMode(saved);
+      fc.addEventListener('change', () => {
+        localStorage.setItem('cosmicMode', fc.value);
+        V3D.setCosmicMode(fc.value);
+      });
     }
     document.getElementById('legend').innerHTML =
       '<span><i class="dot" style="background:#ffe9b0"></i>恒星</span>' +
@@ -460,7 +471,7 @@
   /** 应用 3D 显隐状态（关闭时表格占满全宽；打开时懒初始化） */
   function apply3DLayout() {
     const off = localStorage.getItem('hide3d') === '1';
-    document.querySelector('main').classList.toggle('no3d', off);
+    document.getElementById('pane-map').classList.toggle('no3d', off);
     const btn = document.getElementById('toggle3d');
     btn.classList.toggle('off', off);
     btn.textContent = off ? '3D 关' : '3D 开';
@@ -497,6 +508,98 @@
 
   function sync3DSelection() { if (V3D) V3D.setSelected(selectedPid); }
 
+  // ============ 页签（3D 星图 / 宇宙讯息）============
+  let currentTab = 'map';
+
+  function setTab(name) {
+    currentTab = name === 'cosmic' ? 'cosmic' : 'map';
+    document.querySelectorAll('#tabs .tab').forEach(b =>
+      b.classList.toggle('active', b.dataset.tab === currentTab));
+    document.getElementById('pane-map').classList.toggle('hidden', currentTab !== 'map');
+    document.getElementById('pane-cosmic').classList.toggle('hidden', currentTab !== 'cosmic');
+    // 星图页才需要 3D 跑：换页时同步暂停/恢复，避免后台满速渲染（同 3D 开关那条修复）
+    const off = localStorage.getItem('hide3d') === '1';
+    if (V3D) V3D.setActive(currentTab === 'map' && !off);
+    if (currentTab === 'map' && V3D) V3D.resize();
+    localStorage.setItem('tab', currentTab);
+  }
+
+  function initTabs() {
+    document.querySelectorAll('#tabs .tab').forEach(b =>
+      b.addEventListener('click', () => setTab(b.dataset.tab)));
+    const saved = localStorage.getItem('tab') || 'map';
+    setTab(saved);
+  }
+
+  // ============ 宇宙讯息列表 ============
+  let cosmicSort = { key: 'id', desc: false };
+
+  function initCosmic() {
+    const C = window.COSMIC;
+    const pane = document.getElementById('pane-cosmic');
+    const summary = document.getElementById('cosmic-summary');
+    if (!C || !C.items) {
+      summary.textContent = '当前数据未包含宇宙讯息（重新生成时给 DspView 加 --cosmic <cosmic.json>）';
+      pane.classList.add('empty');
+      return;
+    }
+    const total = C.items.length;
+    const found = C.items.filter(x => x.discovered).length;
+    summary.textContent = `宇宙讯息 ${total} 条 · 已发现 ${found} / 未发现 ${total - found}`;
+
+    document.getElementById('cosmic-hide-found').addEventListener('change', renderCosmic);
+    document.querySelectorAll('#cosmic-tbl thead th[data-sort]').forEach(th => {
+      th.addEventListener('click', () => {
+        const k = th.dataset.sort;
+        cosmicSort = { key: k, desc: cosmicSort.key === k ? !cosmicSort.desc : false };
+        renderCosmic();
+      });
+    });
+    renderCosmic();
+  }
+
+  function renderCosmic() {
+    const C = window.COSMIC;
+    if (!C || !C.items) return;
+    const hideFound = document.getElementById('cosmic-hide-found').checked;
+    const { key, desc } = cosmicSort;
+    const rows = C.items
+      .filter(x => !(hideFound && x.discovered))
+      .slice()
+      .sort((a, b) => {
+        let A = a[key], B = b[key];
+        if (key === 'loot') { A = a.loot || ''; B = b.loot || ''; }
+        const r = typeof A === 'number' && typeof B === 'number' ? A - B : String(A).localeCompare(String(B), 'zh-CN');
+        return desc ? -r : r;
+      });
+
+    const tb = document.querySelector('#cosmic-tbl tbody');
+    tb.innerHTML = rows.map(x => {
+      // 游戏原生 uPosition 整数（星图里显示的就是这个量值，不做换算）
+      const pos = `${Math.round(x.pos[0])}, ${Math.round(x.pos[1])}, ${Math.round(x.pos[2])}`;
+      const star = x.nearestStar || ('#' + x.nearestStarId);
+      return `<tr class="${x.discovered ? 'found' : ''}" data-id="${x.id}">` +
+        `<td>${x.id}</td>` +
+        `<td>${esc(x.doodad || '')}</td>` +
+        `<td class="c-loot">${esc(x.loot || '')}</td>` +
+        `<td class="c-pos">${pos}</td>` +
+        `<td>${esc(star)}</td>` +
+        `<td class="c-ly">${x.nearestStarLy.toFixed(1)} ly</td>` +
+        `<td class="c-ly c-birth">${x.toBirthStarLy.toFixed(1)} ly</td>` +
+        `<td class="st">${x.discovered ? '已发现' : '未发现'}</td>` +
+        `</tr>`;
+    }).join('');
+
+    // 表头箭头
+    document.querySelectorAll('#cosmic-tbl thead th[data-sort]').forEach(th => {
+      th.classList.toggle('sorted', th.dataset.sort === key);
+      th.classList.toggle('desc', th.dataset.sort === key && desc);
+    });
+  }
+
+  // proto 坐标是 uPosition（整数 8 位），换成 ly 后保留 1 位小数
+  function fmtLy(u) { return (u / 2400000).toFixed(1); }
+
   // ============ 启动 ============
   (async () => {
     G = await loadData();
@@ -511,6 +614,8 @@
     initControls();
     applyFilter();
     init3DToggle();          // 内部按 localStorage 决定是否初始化 3D（幂等，不会重复创建）
+    initCosmic();
+    initTabs();              // 放在 3D 初始化之后：切页时要能控制 V3D 启停
     window.addEventListener('keydown', e => { if (e.key === 'Escape') showGalaxyView(); });
 
     // 深链：#star=<id> 直接进入恒星系（便于分享/截图验证）；3D 被关闭时先打开

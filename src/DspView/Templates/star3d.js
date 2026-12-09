@@ -572,6 +572,11 @@ void main(){
     } else if (kind === 'double') {
       ctx.lineWidth = 4; ctx.beginPath(); ctx.arc(cx, cy, 54, 0, TAU); ctx.stroke();
       ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(cx, cy, 41, 0, TAU); ctx.stroke();
+    } else if (kind === 'diamond') {         // 已发现的宇宙讯息：实心菱形
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - 52); ctx.lineTo(cx + 40, cy);
+      ctx.lineTo(cx, cy + 52); ctx.lineTo(cx - 40, cy);
+      ctx.closePath(); ctx.fill();
     } else if (kind === 'bracket') {         // 选中框：四段弧 + 四个刻度
       ctx.lineWidth = 5;
       for (let i = 0; i < 4; i++) {
@@ -684,6 +689,9 @@ void main(){
     let billboards = [];               // 需要朝向相机的面片
     let spinners = [];                 // 自转天体：{ obj, speed }
     let galaxyLabels = [];             // 星系视图的恒星名标签（每帧做屏幕空间避让）
+    let groupCosmic = null;            // 宇宙讯息标记组
+    let cosmicMarkers = [];            // { id, discovered, spr, pulse, label }
+    let cosmicMode = 'off';            // 'off' | 'undiscovered' | 'all'
     let systemLabels = [];             // 恒星系视图的标签（同样避让）
     let labelAnchors = [];             // 恒星系标签锚点：每帧按屏幕尺寸贴在天体上方/下方
     let hoverStarId = null;            // 悬停的恒星：它的标签强制显示
@@ -830,6 +838,88 @@ void main(){
       controls.target.copy(bp);
       controls.update();
       galaxyCam = { pos: camera.position.clone(), tgt: controls.target.clone() };
+
+      buildCosmicMarkers(k);
+    }
+
+    // ---- 宇宙讯息标记（星图上叠加，可三态开关）----
+    // 坐标量纲：CosmicMessageProto.Position 是 uPosition；恒星 position 是 ly。
+    // 换算 1 ly = 2,400,000 u，再乘星图的 k（ly -> 场景单位）。
+    function buildCosmicMarkers(starK) {
+      groupCosmic = new THREE.Group();
+      groupCosmic.name = 'cosmic';
+      groupCosmic.visible = false;
+      scene.add(groupCosmic);
+      cosmicMarkers = [];
+      const C = window.COSMIC;
+      if (!C || !C.items) return;
+      const U = C.uPerLightYear || 2400000;
+      const kc = starK / U;                 // u -> 场景单位
+      const ringTex = markerTexture('ring');
+      const diamondTex = markerTexture('diamond');
+
+      C.items.forEach(it => {
+        const [ux, uy, uz] = it.pos;
+        const p = new THREE.Vector3(ux * kc, uy * kc, uz * kc);
+        const color = it.discovered ? 0x6b7786 : 0xff4fd8;
+
+        const spr = new THREE.Sprite(new THREE.SpriteMaterial({
+          map: it.discovered ? diamondTex : ringTex,
+          color, transparent: true, depthWrite: false, depthTest: false,
+          blending: THREE.AdditiveBlending, opacity: it.discovered ? 0.55 : 0.95,
+        }));
+        const s = it.discovered ? 3.0 : 5.0;
+        spr.scale.set(s, s, 1);
+        spr.position.copy(p);
+        spr.renderOrder = 6;
+        groupCosmic.add(spr);
+
+        // 未发现：外圈脉冲环，方便在密集星场里辨认
+        let pulse = null;
+        if (!it.discovered) {
+          pulse = new THREE.Sprite(new THREE.SpriteMaterial({
+            map: ringTex, color: 0x63f0ff, transparent: true, depthWrite: false, depthTest: false,
+            blending: THREE.AdditiveBlending, opacity: 0.8,
+          }));
+          pulse.position.copy(p);
+          pulse.renderOrder = 5;
+          groupCosmic.add(pulse);
+        }
+
+        // 标签：只在未发现时显示外观名（已发现的暗淡些）
+        const spr2 = makeLabel(it.doodad || ('讯息 ' + it.id), {
+          color: it.discovered ? '#7f8da0' : '#ffb3ef',
+          size: 24, H: 0.02,
+        });
+        spr2.position.copy(p).add(new THREE.Vector3(0, 3.2, 0));
+        spr2.renderOrder = 7;
+        groupCosmic.add(spr2);
+
+        cosmicMarkers.push({
+          id: it.id, discovered: !!it.discovered, spr, pulse, label: spr2,
+          baseScale: s, baseLabelH: 0.02,
+        });
+      });
+
+      applyCosmicMode();
+      window.__COSMIC_GROUP__ = groupCosmic;   // 调试/回归用：验证三态开关
+    }
+
+    // mode: 'off' | 'undiscovered' | 'all'
+    function setCosmicMode(mode) {
+      cosmicMode = mode || 'off';
+      applyCosmicMode();
+    }
+
+    function applyCosmicMode() {
+      if (!groupCosmic) return;
+      groupCosmic.visible = cosmicMode !== 'off';
+      cosmicMarkers.forEach(m => {
+        const show = cosmicMode === 'all' || (cosmicMode === 'undiscovered' && !m.discovered);
+        m.spr.visible = show;
+        if (m.pulse) m.pulse.visible = show;
+        m.label.visible = show;
+      });
     }
 
     // ---- 恒星系 ----
@@ -1661,6 +1751,7 @@ void main(){
     return {
       resize,
       setActive,
+      setCosmicMode,
       showGalaxy,
       showSystem,
       // 3D 关闭时表格选中不需要回传 3D（省掉 pickList.find + 投影 + 标签重算）

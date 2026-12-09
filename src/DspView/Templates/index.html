@@ -9,6 +9,10 @@
 <body>
 <header>
   <div id="alert" class="alert ok">加载中…</div>
+  <nav id="tabs">
+    <button class="tab active" data-tab="map">3D 星图</button>
+    <button class="tab" data-tab="cosmic">宇宙讯息</button>
+  </nav>
   <div id="toolbar">
     <span id="title" class="title"></span>
     <input id="search" placeholder="搜索 行星/恒星/id" autocomplete="off">
@@ -26,10 +30,15 @@
       <option value="500">×500</option>
     </select>
     <button id="toggle3d" class="btn" title="显示 / 隐藏 3D 画面">3D 开</button>
+    <select id="f-cosmic" title="星图上的宇宙讯息标记">
+      <option value="off" selected>不显示讯息</option>
+      <option value="undiscovered">只显示未发现</option>
+      <option value="all">显示全部讯息</option>
+    </select>
     <span id="count" class="count"></span>
   </div>
 </header>
-<main>
+<main id="pane-map">
   <div id="table-wrap"><table id="tbl"><thead></thead><tbody></tbody></table></div>
   <aside id="side">
     <div id="three"></div>
@@ -37,6 +46,30 @@
     <div id="legend" class="legend"></div>
     <div id="hint" class="hint">双击恒星进入恒星系 · ESC 回退 · 双击「规划」单元格可编辑</div>
   </aside>
+</main>
+<main id="pane-cosmic" class="hidden">
+  <div id="cosmic-wrap">
+    <div id="cosmic-head">
+      <span id="cosmic-summary"></span>
+      <label><input type="checkbox" id="cosmic-hide-found" checked> 隐藏已发现</label>
+      <span class="hint-inline">坐标 = 游戏原生 uPosition 整数（与游戏内星图显示一致）· 1 光年 = 2,400,000 u · 距离基准 = 出生星</span>
+    </div>
+    <table id="cosmic-tbl">
+      <thead>
+        <tr>
+          <th data-sort="id">ID</th>
+          <th data-sort="doodad">外观</th>
+          <th data-sort="loot">可采集</th>
+          <th>宇宙坐标 uPosition</th>
+          <th data-sort="nearestStar">最近恒星</th>
+          <th data-sort="nearestStarLy">到该星</th>
+          <th data-sort="toBirthStarLy">到出生星</th>
+          <th data-sort="discovered">状态</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </div>
 </main>
 <script src="lib/three.min.js"></script>
 <script src="lib/OrbitControls.js"></script>
