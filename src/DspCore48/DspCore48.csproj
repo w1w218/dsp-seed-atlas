@@ -26,5 +26,6 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="prototypes\**" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\data\json\cosmic.json" Link="prototypes\cosmic.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

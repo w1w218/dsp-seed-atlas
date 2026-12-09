@@ -1,0 +1,369 @@
+{
+ "gameVersion": "0.10.35.29659",
+ "source": "resources.assets (UnityPy 解码)",
+ "uPerLightYear": 2400000,
+ "cosmicMessages": [
+  {
+   "id": 1,
+   "name": "坐标1",
+   "pos": [
+    -40951464.0,
+    -1425205.0,
+    74393408.0
+   ]
+  },
+  {
+   "id": 2,
+   "name": "坐标2",
+   "pos": [
+    40689928.0,
+    -15477739.0,
+    -30071588.0
+   ]
+  },
+  {
+   "id": 3,
+   "name": "坐标3",
+   "pos": [
+    46520652.0,
+    -16529934.0,
+    84294728.0
+   ]
+  },
+  {
+   "id": 4,
+   "name": "坐标4",
+   "pos": [
+    3053131.0,
+    16673491.0,
+    -45564240.0
+   ]
+  },
+  {
+   "id": 5,
+   "name": "坐标5",
+   "pos": [
+    48736220.0,
+    11743527.0,
+    78859512.0
+   ]
+  },
+  {
+   "id": 6,
+   "name": "坐标6",
+   "pos": [
+    -53450856.0,
+    -11407647.0,
+    -69530408.0
+   ]
+  },
+  {
+   "id": 7,
+   "name": "坐标7",
+   "pos": [
+    75586448.0,
+    1012424.0,
+    -7925512.0
+   ]
+  },
+  {
+   "id": 8,
+   "name": "坐标8",
+   "pos": [
+    57477896.0,
+    10808479.0,
+    -42063380.0
+   ]
+  },
+  {
+   "id": 9,
+   "name": "坐标9",
+   "pos": [
+    53744376.0,
+    -4741019.0,
+    17462488.0
+   ]
+  },
+  {
+   "id": 10,
+   "name": "坐标10",
+   "pos": [
+    -39652616.0,
+    -11977617.0,
+    60596648.0
+   ]
+  },
+  {
+   "id": 11,
+   "name": "坐标11",
+   "pos": [
+    35726168.0,
+    6825887.0,
+    -9935249.0
+   ]
+  },
+  {
+   "id": 12,
+   "name": "坐标12",
+   "pos": [
+    90803568.0,
+    3179831.0,
+    -58824848.0
+   ]
+  },
+  {
+   "id": 13,
+   "name": "坐标13",
+   "pos": [
+    -62727196.0,
+    -5136031.0,
+    -70385984.0
+   ]
+  },
+  {
+   "id": 14,
+   "name": "坐标14",
+   "pos": [
+    53437604.0,
+    6275223.0,
+    41073272.0
+   ]
+  },
+  {
+   "id": 15,
+   "name": "坐标15",
+   "pos": [
+    -51236312.0,
+    -7927033.0,
+    18580144.0
+   ]
+  },
+  {
+   "id": 16,
+   "name": "坐标16",
+   "pos": [
+    -81545328.0,
+    -16733765.0,
+    15241854.0
+   ]
+  },
+  {
+   "id": 17,
+   "name": "坐标17",
+   "pos": [
+    -44740264.0,
+    5706108.0,
+    24697186.0
+   ]
+  },
+  {
+   "id": 18,
+   "name": "坐标18",
+   "pos": [
+    -11881945.0,
+    -3730626.0,
+    58734424.0
+   ]
+  },
+  {
+   "id": 19,
+   "name": "坐标19",
+   "pos": [
+    -28853532.0,
+    -11610841.0,
+    -74219272.0
+   ]
+  },
+  {
+   "id": 99,
+   "name": "坐标99",
+   "pos": [
+    -9284504.0,
+    9469184.0,
+    -14650437.0
+   ]
+  },
+  {
+   "id": 100,
+   "name": "坐标100",
+   "pos": [
+    81307984.0,
+    12765879.0,
+    75732728.0
+   ]
+  }
+ ],
+ "doodads": [
+  {
+   "id": 1,
+   "name": "伊卡洛斯原型机",
+   "prefab": "Doodads/Daedalus/daedalus",
+   "canBeDoodad": false,
+   "canBeCosmicMessage": true,
+   "cooldown": 432000,
+   "vegeIds": [
+    1501
+   ],
+   "vegeCounts": [
+    1
+   ],
+   "vegeNames": [
+    "代达罗斯"
+   ]
+  },
+  {
+   "id": 2,
+   "name": "月球残骸",
+   "prefab": "Doodads/Moon/moon",
+   "canBeDoodad": false,
+   "canBeCosmicMessage": true,
+   "cooldown": 216000,
+   "vegeIds": [
+    1503
+   ],
+   "vegeCounts": [
+    4
+   ],
+   "vegeNames": [
+    "月球车"
+   ]
+  },
+  {
+   "id": 3,
+   "name": "彩虹猫",
+   "prefab": "Doodads/Iris/iris",
+   "canBeDoodad": false,
+   "canBeCosmicMessage": true,
+   "cooldown": 216000,
+   "vegeIds": [
+    1509
+   ],
+   "vegeCounts": [
+    10
+   ],
+   "vegeNames": [
+    "彩虹猫植被"
+   ]
+  },
+  {
+   "id": 4,
+   "name": "echo",
+   "prefab": "Doodads/Echo/echo",
+   "canBeDoodad": false,
+   "canBeCosmicMessage": true,
+   "cooldown": 216000,
+   "vegeIds": [
+    1502
+   ],
+   "vegeCounts": [
+    4
+   ],
+   "vegeNames": [
+    "纸飞机"
+   ]
+  },
+  {
+   "id": 5,
+   "name": "黑雾通讯器",
+   "prefab": "Doodads/Df Communicator/df-communicator",
+   "canBeDoodad": false,
+   "canBeCosmicMessage": false,
+   "cooldown": 0,
+   "vegeIds": [
+    1505
+   ],
+   "vegeCounts": [
+    1
+   ],
+   "vegeNames": [
+    "和平雕像"
+   ]
+  },
+  {
+   "id": 6,
+   "name": "天外陨石",
+   "prefab": "Doodads/Meteorite/meteorite",
+   "canBeDoodad": true,
+   "canBeCosmicMessage": false,
+   "cooldown": 108000,
+   "vegeIds": [
+    1507
+   ],
+   "vegeCounts": [
+    50
+   ],
+   "vegeNames": [
+    "陨石晶体"
+   ]
+  },
+  {
+   "id": 7,
+   "name": "废弃货船",
+   "prefab": "Doodads/Cargoship/cargoship",
+   "canBeDoodad": true,
+   "canBeCosmicMessage": false,
+   "cooldown": 108000,
+   "vegeIds": [
+    1504,
+    1506,
+    1510,
+    1514
+   ],
+   "vegeCounts": [
+    100,
+    20,
+    10,
+    50
+   ],
+   "vegeNames": [
+    "全息栏杆",
+    "烟花发生器",
+    "奇异方块",
+    "奇怪植物4"
+   ]
+  },
+  {
+   "id": 8,
+   "name": "黑石碑",
+   "prefab": "Doodads/Monolith/monolith",
+   "canBeDoodad": true,
+   "canBeCosmicMessage": false,
+   "cooldown": 108000,
+   "vegeIds": [
+    1513
+   ],
+   "vegeCounts": [
+    1
+   ],
+   "vegeNames": [
+    "黑石碑植被"
+   ]
+  },
+  {
+   "id": 9,
+   "name": "废弃太空站",
+   "prefab": "Doodads/Space Station/space-station",
+   "canBeDoodad": true,
+   "canBeCosmicMessage": false,
+   "cooldown": 108000,
+   "vegeIds": [
+    1508,
+    1511,
+    1512,
+    1515
+   ],
+   "vegeCounts": [
+    50,
+    50,
+    50,
+    50
+   ],
+   "vegeNames": [
+    "奇怪植物1",
+    "奇怪植物2",
+    "奇怪植物3",
+    "奇怪植物5"
+   ]
+  }
+ ]
+}
