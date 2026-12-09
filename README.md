@@ -139,6 +139,8 @@ ref\                  本地参考资料（不随仓库发布，见 .gitignore�
 ## 数据来源与声明
 
 - `src\data\` 的数值由本机安装的游戏资源解码得到，仅用于研究与个人使用。
+- `src\DspView\lib\textures\acdisk-0..4.png` 是从游戏 `resources.assets` 导出的吸积盘噪声贴图
+  （已缩到 512×512），用于 3D 星图的黑洞渲染。
 - 游戏内容版权归 **Youthcat Studio / Gamera Game** 所有。
 - 本仓库不包含游戏本体、游戏程序集、反编译源码或原始资源包。
 

@@ -31,8 +31,11 @@
   const planetRadius = pl => Math.sqrt(realRadius(pl) / 200);
   const starRadius = (lum, st) => {
     if (st.type === 'BlackHole') return 3.0;
-    if (st.type === 'NeutronStar') return 2.2;
-    if (st.type === 'WhiteDwarf') return 2.6;
+    // 中子星：真实半径只有 ~10km，星图上远比行星小。
+    // 游戏 StarData.radius 统一为 1（viewRadius=800），但视觉上中子星是个小亮点，
+    // 这里取 0.75 —— 比普通行星（1.0）还小，符合观感。
+    if (st.type === 'NeutronStar') return 0.75;
+    if (st.type === 'WhiteDwarf') return 1.0;
     const base = 3.2 + Math.log10(Math.max(0.005, lum || 1) + 1) * 1.2;   // G≈3.56 O≈4.7
     return st.type === 'GiantStar' ? base * 2.4 : base;                  // 巨星明显更大
   };
@@ -287,56 +290,185 @@ void main(){
 }`;
   const UV_VERT = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
 
-  // 黑洞：视界本体全黑，只在轮廓处留一圈极细的光子环（原来整球发紫，看着像个细胞）
-  const HORIZON_FRAG = `
-uniform vec3 uColor;
-varying vec3 vN; varying vec3 vP;
-void main(){
-  float mu = max(dot(normalize(vN), normalize(-vP)), 0.0);
-  float rim = pow(1.0 - mu, 11.0);
-  gl_FragColor = vec4(mix(uColor, vec3(1.0), 0.6) * rim * 5.5, 1.0);
-}`;
-  const DISK_VERT = `
-varying vec3 vPos; varying vec3 vTangentW; varying vec3 vPosW;
-void main(){
-  vPos = position;
-  vec4 wp = modelMatrix * vec4(position, 1.0);
-  vPosW = wp.xyz;
-  vec3 radial = normalize(vec3(position.xy, 0.0));
-  vTangentW = normalize(mat3(modelMatrix) * vec3(-radial.y, radial.x, 0.0));
-  gl_Position = projectionMatrix * viewMatrix * wp;
-}`;
-  const DISK_FRAG = NOISE_GLSL + `
-uniform vec3 uColor; uniform vec3 uRimColor; uniform float uTime; uniform float uInner; uniform float uOuter; uniform float uIntensity;
-varying vec3 vPos; varying vec3 vTangentW; varying vec3 vPosW;
-void main(){
-  float r = length(vPos.xy);
-  float t = clamp((r - uInner) / (uOuter - uInner), 0.0, 1.0);
-  float ang = atan(vPos.y, vPos.x);
-  vec2 dir = vec2(cos(ang), sin(ang));
-  float n = fbm(vec3(dir * 2.2, t * 5.0 - uTime * 0.25));       // 旋臂（用 cos/sin 采样避免接缝）
-  float n2 = fbm(vec3(dir * 5.0, t * 11.0 + uTime * 0.40));
-  float streak = fbm(vec3(dir * 9.0, t * 26.0 - uTime * 0.55));   // 细密流线
-  float edge = smoothstep(0.0, 0.05, t) * smoothstep(1.0, 0.45, t);
-  float heat = pow(1.0 - t, 1.5);
-  vec3 hot = mix(uColor, vec3(1.0, 0.95, 0.90), heat * 0.9);
-  hot = mix(hot, uRimColor, smoothstep(0.45, 1.0, t) * 0.75);     // 外圈转暗红紫
-  float dop = 1.0 + 0.85 * dot(normalize(vTangentW), normalize(cameraPosition - vPosW));   // 多普勒增亮（迎面一侧更亮）
-  float dens = 0.22 + 1.3 * n * (0.55 + 0.8 * n2) + 0.45 * streak;
-  vec3 col = hot * dens * (0.22 + 1.5 * heat) * edge * dop;
-  gl_FragColor = vec4(col * uIntensity, 1.0);
-}`;
-  // 喷流：沿轴两端渐隐（近星端也淡入，避免喷口糊成白环）+ 圆柱法线做"中心亮、边缘虚"
-  // 喷流（沿自转轴的锥形光束）：沿长度两端渐隐——原来只有一端衰减，另一端又粗又亮，
-  // 于是两头各糊出一个亮团；现在两端都收到 0
-  const JET_VERT = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
+  // ============ 黑洞吸积盘（3D 环面，2026-12-09 回退到真几何）============
+  //
+  // 关键教训：2D 公告板做不出「盘环绕球体」的立体感，会看起来像「球贴在盘上」。
+  // 正确做法是真 3D：黑球 + RingGeometry 盘 + 深度测试，遮挡关系自动正确：
+  //   · 斜视（黑洞3.jpg）→ 椭圆环，上下弧绕到球外侧
+  //   · 侧视（黑洞2.jpg）→ 压成一条线，球把线断开
+  //   · 盘的「后半」被球遮住、「前半」在球前 → 自然的环绕感
+  const ACDISK3D_VERT = `
+  varying vec3 vPos; varying vec3 vPosW; varying vec3 vTanW;
+  void main(){
+    vPos = position;
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vPosW = wp.xyz;
+    vec3 radial = normalize(vec3(position.xy, 0.0));
+    vTanW = normalize(mat3(modelMatrix) * vec3(-radial.y, radial.x, 0.0));
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }`;
+
+  const ACDISK3D_FRAG = `
+  uniform sampler2D uNoise;
+  uniform vec3  uCold, uMid, uHot;
+  uniform float uTime, uInner, uOuter, uIntensity, uSeed, uSpeed;
+  varying vec3 vPos; varying vec3 vPosW; varying vec3 vTanW;
+
+  void main(){
+    float r = length(vPos.xy);
+    float t = clamp((r - uInner) / (uOuter - uInner), 0.0, 1.0);
+    float ang = atan(vPos.y, vPos.x);
+
+    // 差速旋转 + Whirl
+    float rn = clamp(r / uOuter, 0.001, 1.0);
+    float theta = ang + (uSpeed / pow(rn, 1.15)) * uTime + 1.6 / max(rn, 0.06);
+
+    vec2 dir = vec2(cos(theta), sin(theta));
+    float n1 = texture2D(uNoise, vec2(dir.x * 0.34 + 0.5, t * 1.7 + uSeed)).r;
+    float n2 = texture2D(uNoise, vec2(dir.y * 0.70 + 0.5, t * 3.9 - uSeed * 2.0)).r;
+    float n3 = texture2D(uNoise, vec2(dir.x * 1.15 + 0.5, t * 8.2 + uSeed * 3.0)).r;
+    float turb = n1 * 0.50 + n2 * 0.32 + n3 * 0.18;
+
+    // 亮度：内缘最亮、向外幂衰减
+    // 但内缘不要“尖峰”式过亮（会造成 bloom 外溢，把黑球染灰）：
+    // 用 smoothstep 给内缘留一个很窄的渐升，峰値区略向内收。
+    float heat = pow(1.0 - t, 2.0);
+    float peak = smoothstep(0.0, 0.06, t) * (1.0 - smoothstep(0.06, 0.45, t) * 0.55);
+    float band = 0.25 + heat * 2.2 * peak;
+    float edge = smoothstep(0.0, 0.03, t) * smoothstep(1.0, 0.72, t);
+    float dens = band * edge * (0.30 + turb * 1.60);
+
+    // 颜色：内白 → 中淡蓝 → 外深蓝
+    vec3 col = mix(uHot, uMid, smoothstep(0.0, 0.35, t));
+    col = mix(col, uCold, smoothstep(0.30, 0.90, t));
+
+    // 多普勒：切向速度朝观察者的一侧更亮
+    vec3 V = normalize(cameraPosition - vPosW);
+    float dop = dot(normalize(vTanW), V);
+    float beam = 0.75 + 0.45 * (dop * 0.5 + 0.5) + 0.30 * dop * dop * dop;
+
+    gl_FragColor = vec4(col * dens * beam * uIntensity, 1.0);
+  }`;
+
+  // ============ 黑洞光子环（朝向相机的环形面片）============
+  //
+  // 为什么不用球壳：球壳在侧视时，正面片元全被黑球挡住（投影半径 < 球半径），
+  // 只剩轮廓附近一条极窄的片元带 → 环会消失。而环是**屏幕空间**的现象，
+  // 必须保证整圈环带都有片元覆盖。
+  //
+  // 所以用 RingGeometry 并每帧朝向相机：几何径向就是屏幕径向，
+  // 分辨率不依赖网格细分；透视缩放仍然正确（随距离变小）。
+  //
+  // 形状保持**纯圆形**：试过椭圆和「草帽形」的方向调制，观感都不如圆环。
+  // 真正的反曲（外缘鼓出再收回）需要几何边界，靠径向亮度渐变做不出来。
+  const RING_VERT = `
+  varying vec3 vPos;
+  void main(){
+    vPos = position;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }`;
+
+  const RING_FRAG = `
+  uniform vec3  uHot, uMid, uCold;      // 与盘同一套配色
+  uniform float uIntensity, uSharpness, uTime, uSeed, uCoreR, uRingR;
+  varying vec3 vPos;
+
+  void main(){
+    float r = length(vPos.xy);
+    if (r < 1e-4) discard;
+
+    // 归一化径向：球半径 = 0，环外缘 = 1
+    float t = clamp((r - uCoreR) / max(uRingR - uCoreR, 1e-3), 0.0, 1.0);
+
+    // 纯圆形环：内缘紧贴球直接满亮度，向外缓降融入盘光。
+    float rise = smoothstep(0.0, 0.025, t);
+    float fall = pow(1.0 - t, uSharpness);
+    float band = rise * fall;
+
+    // 外端保留尾巴，避免与盘内缘之间出现暗缝
+    band *= 1.0 - smoothstep(0.88, 1.0, t) * 0.45;
+
+    // 细腻的亮度起伏（避免像干净的几何圆）
+    band *= 0.90 + 0.10 * sin(atan(vPos.y, vPos.x) * 3.0 + uSeed * 6.2831 + uTime * 0.15);
+
+    // ---- 配色：与盘一致（内 hot → 中 mid → 外 cold）----
+    vec3 col = mix(uHot, uMid, smoothstep(0.0, 0.35, t));
+    col = mix(col, uCold, smoothstep(0.35, 1.0, t));
+
+    gl_FragColor = vec4(col * band * uIntensity, 1.0);
+  }`;
+
+
+  // 中子星磁力线（对齐游戏 star-atmos-neu 的紫色大气）
+  // 游戏取色实测：_Color1=(0.775,0.192,1.0) 紫、_Color2/3 淡紫、_Color4 近白
+  // 形态：多层细环（极光/磁场线），随时间缓慢旋转，两端渐隐
+  const MAG_VERT = `
+  varying vec2 vUv; varying vec3 vNw; varying vec3 vPw;
+  void main(){
+    vUv = uv;
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vPw = wp.xyz;
+    vNw = normalize(mat3(modelMatrix) * normal);
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }`;
+  const MAG_FRAG = `
+  uniform vec3  uColorA;     // 外层：深紫
+  uniform vec3  uColorB;     // 内层：淡紫白
+  uniform float uTime;
+  uniform float uIntensity;
+  uniform float uSeed;
+  uniform float uAlpha;
+  varying vec2 vUv; varying vec3 vNw; varying vec3 vPw;
+  void main(){
+    // 沿线方向流动的亮度（环的 uv.x 是绕圈方向）
+    float flow = 0.72 + 0.28 * sin(vUv.x * 18.0 + uTime * 1.4 + uSeed * 5.0);
+    // 法线与视线越接近垂直越亮（细丝感）
+    vec3 V = normalize(cameraPosition - vPw);
+    float edge = 1.0 - abs(dot(normalize(vNw), V));
+    float glow = pow(edge, 0.45);        // 更亮、更宽的发光
+    vec3 col = mix(uColorA, uColorB, glow * 0.8);
+    float a = uAlpha * glow * flow * uIntensity;
+    gl_FragColor = vec4(col * a, a);
+  }`;
+
+  // 游戏参数：_Seed = seed%1024、_Multiplier = 50*(num3*num2)、
+  //           _Long = (2000,2000,100*num3,5)、_BlendCtrl = (6,1,0.5,0.25*num4)
+  // 这里保留锥形几何，但改成噪声驱动的弥散光束 + 长度两端软收 + 沿轴流动。
+  const JET_VERT = `
+  varying vec2 vUv; varying vec3 vPosW;
+  void main(){
+    vUv = uv;
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vPosW = wp.xyz;
+    gl_Position = projectionMatrix * viewMatrix * wp;
+  }`;
   const JET_FRAG = `
-uniform vec3 uColor; uniform float uIntensity;
-varying vec2 vUv;
-void main(){
-  float along = smoothstep(0.0, 0.48, vUv.y) * (1.0 - smoothstep(0.74, 1.0, vUv.y));
-  gl_FragColor = vec4(uColor * along * uIntensity, 1.0);
-}`;
+  uniform sampler2D uNoise;
+  uniform vec3  uColor;
+  uniform float uTime;
+  uniform float uIntensity;
+  uniform float uSeed;
+  varying vec2 vUv; varying vec3 vPosW;
+  void main(){
+    // vUv.y：0=喷口 1=远端；vUv.x：绕轴一周
+    float along = vUv.y;
+
+    // 沿轴流动的噪声（斜向拉长，模拟喷流的丝状结构）
+    float flow = texture2D(uNoise, vec2(vUv.x * 3.0 + uSeed, along * 2.2 - uTime * 0.55)).r;
+    float flow2 = texture2D(uNoise, vec2(vUv.x * 7.0 - uSeed, along * 5.1 - uTime * 0.95)).r;
+    float turb = flow * 0.65 + flow2 * 0.35;
+
+    // 沿轴亮度：喷口处爆发、中段平稳、远端渐隐（对应 _Long.z 与 _BlendCtrl）
+    float core = smoothstep(0.0, 0.10, along) * exp(-along * 1.1);
+    float tail = 1.0 - smoothstep(0.62, 1.0, along);
+    float profile = core * tail;
+
+    // 横向：中心亮、边缘虚（圆柱侧面法线近似）
+    float lateral = 1.0;
+    vec3 col = uColor * profile * (0.55 + turb * 1.2) * lateral * uIntensity;
+    gl_FragColor = vec4(col, 1.0);
+  }`;
+
 
   // ============ 轨道 ============
   // 轨道带：外缘贴轨道线；沿行星运动方向身后最亮、向前渐隐（表示行星朝向）
@@ -560,6 +692,55 @@ void main(){
 
   // ============ 画布贴图（标记环）============
   const texCache = new Map();
+
+  // ============ 游戏吸积盘噪声贴图（acdisk-0..4）============
+  // 从 resources.assets 导出的 512×512 灰度湍流（水平条纹）。
+  // 游戏里由 Universe/Black Hole Acdisk 的 _AcdiskTex 采样，
+  // 这里预加载成 THREE.Texture 供 4 层盘共用。
+  // 异步加载：未就绪前 addStarBody 会跳过盘层，加载完再重建当前恒星系。
+  const acdiskTextures = [];
+  let acdiskReady = false;
+
+  // 兜底：1×1 中性灰纹理。shader 里 uNoise 不能为 null（sampler2D 未绑定会崩），
+  // 贴图未就绪时用它代替，视觉效果退化为无湍流的纯渐变，但不会报错。
+  function makeFallbackTex() {
+    const c = document.createElement('canvas');
+    c.width = c.height = 2;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, 2, 2);
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    return t;
+  }
+  const fallbackNoise = makeFallbackTex();
+
+  function getAcdiskTex(i) {
+    return acdiskTextures[i] || acdiskTextures[0] || fallbackNoise;
+  }
+
+  function loadAcdiskTextures(onReady) {
+    const total = 5;
+    let done = 0;
+    const loader = new THREE.TextureLoader();
+    for (let i = 0; i < total; i++) {
+      loader.load(`lib/textures/acdisk-${i}.png`, tex => {
+        tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+        tex.minFilter = THREE.LinearFilter;
+        tex.generateMipmaps = false;
+        acdiskTextures[i] = tex;
+        if (++done === total) {
+          acdiskReady = true;
+          if (onReady) onReady();
+        }
+      }, undefined, () => {          // 加载失败：计数也要推进，否则永远不 ready
+        if (++done === total) {
+          acdiskReady = true;
+          if (onReady) onReady();
+        }
+      });
+    }
+  }
   function markerTexture(kind) {
     if (texCache.has(kind)) return texCache.get(kind);
     const S = 128, c = document.createElement('canvas');
@@ -688,6 +869,7 @@ void main(){
     let pickList = [];                 // = 当前视图的拾取列表
     let billboards = [];               // 需要朝向相机的面片
     let spinners = [];                 // 自转天体：{ obj, speed }
+    let bhRings = [];                  // 黑洞光子环：每帧朝向相机
     let galaxyLabels = [];             // 星系视图的恒星名标签（每帧做屏幕空间避让）
     let groupCosmic = null;            // 宇宙讯息标记组
     let cosmicMarkers = [];            // { id, discovered, spr, pulse, label }
@@ -698,7 +880,7 @@ void main(){
     let viewW = 1, viewH = 1;
     let selectedPid = null;
     let focusPid = null;               // 进入恒星系时指定聚焦的行星（选中框兜底）
-    let selectedStarId = null;         // 恒星系里选中的恒星（表格双击恒星名时）
+    let selectedStarId = null;         // 已废弃：恒星不再画选中圈（保留字段仅供旧调用点传参，不再读取）
     // ---- 运动（公转 / 自转）----
     let bodies = [];                   // 恒星系里会动的天体：{ pl, pos, mesh, shell, q, R, ang, phase0, period, rotPeriod, locked, parent, orbit, trail }
     const bodyById = {};               // planetId → body
@@ -709,11 +891,10 @@ void main(){
     let hover = null;
     let camAnim = null;
     let galaxyCam = null;              // 离开星系视图时记住机位，返回时恢复
-    const reticle = makeMarker('bracket', 0x9ff3ff);
     const hoverRing = makeMarker('ring', 0xffffff);
     hoverRing.material.opacity = 0.55;
-    scene.add(reticle, hoverRing);
-    reticle.visible = hoverRing.visible = false;
+    scene.add(hoverRing);
+    hoverRing.visible = false;
 
     function makeMarker(kind, color) {
       const spr = new THREE.Sprite(new THREE.SpriteMaterial({
@@ -1135,29 +1316,92 @@ void main(){
     function addStarBody(group, st, sr) {
       const color = starColor(st);
       if (st.type === 'BlackHole') {
+        // 黑洞：真 3D 吸积盘 + 屏幕空间光子环
+        //   · 纯黑球体（事件视界）
+        //   · 光子环：朝向相机的环形面片，紧贴球轮廓向外渐隐
+        //   · 吸积盘：真实 3D 环面，倾角固定 —— 相机绕行时自然出现
+        //     「斜看是椭圆、侧看是线」，这是**真 3D 透视**，不是 2D 扭曲
+        //   · 盘与球的前后遮挡由深度测试自动完成 → 盘会“绕过”球体，
+        //     这正是黑洞2/3.jpg 里看到的环绕感
+        const R = sr;
         const g = new THREE.Group();
-        // 视界：纯黑球 + 极细光子环
-        const horizon = new THREE.Mesh(new THREE.SphereGeometry(sr, 48, 32), new THREE.ShaderMaterial({
-          uniforms: { uColor: { value: new THREE.Color(0xffd9b0) } },
-          vertexShader: STAR_VERT, fragmentShader: HORIZON_FRAG,
-        }));
-        g.add(horizon);
-        // 吸积盘：内圈白热 → 橙 → 外圈暗红，迎面一侧多普勒增亮。
-        // 盘面法线取"与默认俯视视线近乎垂直"的方向，这样看到的是横跨黑洞的一条扁带，而不是一整张发光圆盘
-        const inner = sr * 1.5, outer = sr * 5.2;
-        const disk = new THREE.Mesh(new THREE.RingGeometry(inner, outer, 200, 16), new THREE.ShaderMaterial({
-          uniforms: {
-            uColor: { value: new THREE.Color(0xff7a2a) }, uRimColor: { value: new THREE.Color(0x8a1608) },
-            uTime, uInner: { value: inner }, uOuter: { value: outer },
-            uIntensity: { value: 1.25 },
-          },
-          vertexShader: DISK_VERT, fragmentShader: DISK_FRAG,
-          transparent: true, side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending,
-        }));
-        disk.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0.42, -0.91).normalize());
-        g.add(disk);
+        const diskNormal = new THREE.Vector3(0.30, 0.90, -0.32).normalize();
+        const diskQuat = new THREE.Quaternion().setFromUnitVectors(
+          new THREE.Vector3(0, 0, 1), diskNormal
+        );
+
+        // 球体：纯黑（事件视界）。
+        // 半径 1.25R；光子环内缘正好贴在这个半径上，不会露出黑缝。
+        const core = new THREE.Mesh(
+          new THREE.SphereGeometry(R * 1.25, 48, 32),
+          new THREE.MeshBasicMaterial({ color: 0x040206 })
+        );
+        core.renderOrder = 1;
+        g.add(core);
+
+        // 光子环：朝向相机的环形面片，从球面（1.25R）延伸到盘内缘（1.80R）。
+        // 两端都与相邻结构数值衔接（向内贴球、向外贴盘），不会出现黑缝。
+        const RING_OUTER = 1.80;
+        const ring = new THREE.Mesh(
+          new THREE.RingGeometry(R * 1.25, R * RING_OUTER, 128, 8),
+          new THREE.ShaderMaterial({
+            uniforms: {
+              // 与盘完全同一套配色，衔接处没有色相跳变
+              uHot:      { value: new THREE.Color(0xeaf6ff) },
+              uMid:      { value: new THREE.Color(0x6ea8ff) },
+              uCold:     { value: new THREE.Color(0x16226e) },
+              uIntensity:{ value: 2.1 },
+              uSharpness:{ value: 1.15 },                          // 越小环越宽
+              uCoreR:    { value: R * 1.25 },                      // 球半径（世界单位）
+              uRingR:    { value: R * RING_OUTER },                // 环外缘（世界单位）
+              uTime,
+              uSeed:     { value: seeded(st.id) * 0.73 },
+            },
+            vertexShader: RING_VERT, fragmentShader: RING_FRAG,
+            // 关深度：环是发光体，应盖在球上；且它是屏幕空间现象，
+            // 不该被 3D 深度关系切掉。
+            transparent: true, depthWrite: false, depthTest: false,
+            side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+          })
+        );
+        ring.renderOrder = 3;
+        g.add(ring);
+        bhRings.push(ring);            // 每帧朝向相机（屏幕空间现象）
+
+        // 盘：双层环（内亮外淡），真实 3D 环面。
+        // 内缘 1.80R：就是光子环的外缘，两者数值衔接、不留黑缝。
+        // uIntensity 控制在 1.0 以下：盘的峰值亮度一旦远超 bloom 阈值（0.95），
+        // 多级模糊会把它晕染到整个黑球上，球心就发灰了。
+        const LAYERS = [
+          { inner: 1.80, outer: 3.8, mult: 0.62, tex: 1, speed: 0.45, seed: 0.0 },
+          { inner: 1.76, outer: 7.2, mult: 0.30, tex: 2, speed: 0.26, seed: 1.7 },
+        ];
+        for (const L of LAYERS) {
+          const mat = new THREE.ShaderMaterial({
+            uniforms: {
+              uNoise: { value: getAcdiskTex(L.tex) },
+              uCold:  { value: new THREE.Color(0x16226e) },
+              uMid:   { value: new THREE.Color(0x6ea8ff) },
+              uHot:   { value: new THREE.Color(0xeaf6ff) },
+              uTime,
+              uIntensity: { value: L.mult },
+              uSeed:  { value: seeded(st.id) * 0.73 + L.seed },
+              uInner: { value: R * L.inner },
+              uOuter: { value: R * L.outer },
+              uSpeed: { value: L.speed },
+            },
+            vertexShader: ACDISK3D_VERT, fragmentShader: ACDISK3D_FRAG,
+            transparent: true, side: THREE.DoubleSide, depthWrite: false,
+            blending: THREE.AdditiveBlending,
+          });
+          const disk = new THREE.Mesh(
+            new THREE.RingGeometry(R * L.inner, R * L.outer, 220, 6), mat
+          );
+          disk.quaternion.copy(diskQuat);
+          disk.renderOrder = 2;
+          g.add(disk);
+        }
         group.add(g);
-        addCorona(group, 0x7a2408, sr * 12, 0.30, true);      // 很淡的暗红晕，中心挖空别把视界染亮
         return;
       }
       const giant = st.type === 'GiantStar';
@@ -1176,24 +1420,107 @@ void main(){
       addCorona(group, color, sr * (giant ? 9 : 11), giant ? 0.75 : 0.85);
 
       if (st.type === 'NeutronStar') {
-        // 两极喷流：沿自转轴的锥形光束（近星端细、远端粗），两端渐隐，绕竖直轴缓慢进动
-        const len = sr * 9;
+        // 对齐游戏 NeutronStarHandler：stream mesh + noise 驱动的双极喷流。
+        // 游戏参数：_Seed = seed%1024、_Multiplier = 50*(num3*num2)、
+        //           _Long = (2000,2000,100*num3,5)、_BlendCtrl = (6,1,0.5,0.25*num4)
+        // 这里用圆锥几何 + 噪声 shader 复刻（两端软收 + 沿轴流动 + 丝状结构）。
+        // 喷流用**绝对长度**（不按 sr 缩放）：中子星本体很小，
+        // 但喷流在游戏里贯穿整个视野。按 sr 缩放会随半径一起缩水。
+        // 90 是半长 45，在默认相机距离（~126）下足够延伸到画面外。
+        const len = 90;
+        const jetTex = getAcdiskTex(1);
+        const seed = (st.seed || st.id) % 1024;
         const mat = new THREE.ShaderMaterial({
-          uniforms: { uColor: { value: new THREE.Color(0x9fc4ff) }, uIntensity: { value: 1.3 } },
+          uniforms: {
+            uNoise: { value: jetTex },
+            uColor: { value: new THREE.Color(0x8ceaff) },   // 青白（对齐中子星2.jpg 的喷流色）
+            uTime,
+            uIntensity: { value: 3.2 },
+            uSeed: { value: seed * 0.37 },
+          },
           vertexShader: JET_VERT, fragmentShader: JET_FRAG,
-          transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+          transparent: true, depthWrite: false, side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
         });
+        // 磁轴父组：喷流与磁力线**共用同一个坐标系**，保证方向一致。
+        // 之前两边各自 rotation.set 一份，视觉上就错开了。
+        const magAxis = new THREE.Group();
+        magAxis.rotation.set(0.25, 0, 0.85);          // 磁轴倾角
+        group.add(magAxis);
+        spinners.push({ obj: magAxis, speed: 0.35 });   // 整体极慢进动
+
         const jets = new THREE.Group();
         for (const dir of [1, -1]) {
-          const geo = new THREE.CylinderGeometry(sr * 0.36, sr * 0.05, len, 24, 1, true);
-          geo.translate(0, len / 2, 0);
+          // 细长光束：半径 0.12，远端略收（注：太细会变成 1px 虚线，
+          // 参考图里喷流仍是一束有宽度的光）
+          const geo = new THREE.CylinderGeometry(0.12, 0.035, len, 20, 24, true);
+          geo.translate(0, sr * 1.02 + len / 2, 0);   // 从星体表面外开始
           const jet = new THREE.Mesh(geo, mat);
           if (dir < 0) jet.rotation.x = Math.PI;
           jets.add(jet);
         }
-        jets.rotation.set(0.25, 0, 0.85);
-        group.add(jets);
-        spinners.push({ obj: jets, speed: 0.6 });      // 绕竖直轴缓慢进动
+        magAxis.add(jets);                             // 挂在磁轴下，自动跟随
+
+        // ---- 紫色磁力线（偶极磁场，与游戏 star-atmos-neu 的紫色大气对应）----
+        // 关键：这不是「绕星的圆环」，而是磁铁那种从 N 极出来、绕一圈回 S 极的弧线。
+        // 偶极磁场线方程（球坐标）：r(θ) = L·sin²θ，θ 从磁轴算起；
+        // 对给定 L 沿 θ 走一遍就得到一条水滴形弧线。
+        // 粗细与行星轨道线同级（很细），尺寸上限独立于喷流长度。
+        const magGroup = new THREE.Group();             // 挂在 magAxis 下，与喷流同轴
+        const maxL = 30;                               // 磁力线最大尺度（独立于喷流）
+        const lineW = 0.045;                           // 细线（与行星轨道同级）
+        // 场线分布要「随机错开」，不能固定几瓣完全对称（游戏实拍就是这样）。
+        // 用 seed 驱动一个确定性伪随机（同一种子每次结果一致）。
+        const rnd = (n) => {
+          const x = Math.sin(seed * 12.9898 + n * 78.233) * 43758.5453;
+          return x - Math.floor(x);
+        };
+        // 每条场线 = 一个不同的 L + 不同的绕轴角度 + 不同的倾角
+        const LINES = [];
+        for (let i = 0; i < 16; i++) {
+          LINES.push({
+            frac: 0.28 + rnd(i) * 0.68,          // 尺度：0.28 ~ 0.96（大小不一）
+            azim: rnd(i + 100) * Math.PI * 2,     // 绕磁轴的方位角：随机
+            tilt: (rnd(i + 200) - 0.5) * 0.55,    // 相对磁轴的倾斜：±16°
+          });
+        }
+        for (let li = 0; li < LINES.length; li++) {
+          const cfg = LINES[li];
+          const L = maxL * cfg.frac;
+          // 生成一条完整偶极场线：θ 从 ~0 到 π（两端收敛到极点）
+          const pts = [];
+          const N = 96;
+          for (let i = 0; i <= N; i++) {
+            const th = 0.06 + (Math.PI - 0.12) * (i / N);   // 避开奇点
+            const rr = L * Math.sin(th) * Math.sin(th);
+            // 极轴 = y；极角 θ 从 +y 转到 -y
+            const y = rr * Math.cos(th);
+            const rho = rr * Math.sin(th);
+            pts.push(new THREE.Vector3(rho, y, 0));
+          }
+          const curve = new THREE.CatmullRomCurve3(pts);
+          const geo = new THREE.TubeGeometry(curve, 96, lineW, 8, false);
+          const magMat = new THREE.ShaderMaterial({
+            uniforms: {
+              uColorA: { value: new THREE.Color(0x4a2ae0) },
+              uColorB: { value: new THREE.Color(0xd8b6ff) },
+              uTime,
+              uIntensity: { value: 2.0 },
+              uSeed: { value: seed * 0.11 + cfg.frac },
+              uAlpha: { value: 0.28 + cfg.frac * 0.5 },
+            },
+            vertexShader: MAG_VERT, fragmentShader: MAG_FRAG,
+            transparent: true, depthWrite: false, side: THREE.DoubleSide,
+            blending: THREE.AdditiveBlending,
+          });
+          // 单条：各自随机方位角 + 小倾斜（不再是固定几瓣）
+          const m = new THREE.Mesh(geo, magMat);
+          m.rotation.y = cfg.azim;
+          m.rotation.z = cfg.tilt;
+          magGroup.add(m);
+        }
+        magAxis.add(magGroup);
+        spinners.push({ obj: magGroup, speed: 0.12 });   // 绕磁轴自转
       }
     }
 
@@ -1364,6 +1691,11 @@ void main(){
 
       systemLabels.sort((a, b) => a.prio - b.prio);
       addDyson(group, st, sr, isFinite(innerR) ? innerR : ORBIT_SPAN);
+      // 中子星：喷流很长，但**不参与 maxExtent**。
+      // 参与会把相机推得很远，喷流反而显得短（而且会形成互相追赶的循环）。
+      // 让它自然延伸到画面外——游戏里也是这样。
+      if (st.type === 'NeutronStar') maxExtent = Math.max(maxExtent, sr * 6);
+      else if (st.type === 'BlackHole') maxExtent = Math.max(maxExtent, sr * 11);
       group.userData.maxR = maxExtent;
       group.userData.starR = sr;
       return group;
@@ -1386,6 +1718,7 @@ void main(){
     function resetTransient() {
       billboards = [];
       spinners = [];
+      bhRings = [];
       bodies = [];
       for (const k in bodyById) delete bodyById[k];
       followBody = null;
@@ -1525,25 +1858,9 @@ void main(){
     }
 
     function applySelection() {
-      reticle.visible = false;
-      if (view === 'system') {
-        const pid = selectedPid != null && systemPicks.some(p => p.data.id === selectedPid) ? selectedPid : focusPid;
-        const hit = pid == null ? null : systemPicks.find(p => p.kind === 'planet' && p.data.id === pid);
-        if (hit) { reticle.position.copy(hit.pos); reticle.userData = { world: hit.radius * 2.5, minFrac: 0.042 }; reticle.visible = true; return; }
-        // 没有选中行星时：表格双击恒星名进入的，选中框落在恒星上
-        if (selectedStarId != null && currentStar && selectedStarId === currentStar.id) {
-          const sr = (groupSystem && groupSystem.userData.starR) || 3;
-          reticle.position.set(0, 0, 0);
-          reticle.userData = { world: sr * 2.7, minFrac: 0.075 };
-          reticle.visible = true;
-        }
-        return;
-      }
-      if (selectedPid == null) return;
-      const row = getRows().find(r => r.pl.id === selectedPid);
-      if (!row) return;
-      const hit = pickList.find(p => p.kind === 'star' && p.data.id === row.st.id);
-      if (hit) { reticle.position.copy(hit.pos); reticle.userData = { world: hit.radius * 4.5, minFrac: 0.05 }; reticle.visible = true; }
+      // 选中圈已整体移除（用户定稿：3D 里的方括号选中框不好看）。
+      // 选中态改由表格行高亮 + 顶部提示条体现，3D 画面不再叠任何选中标记。
+      // 保留空实现：外部（app.js）在选中变化时会调它，删掉会变 undefined 调用。
     }
 
     function pickAt(clientX, clientY) {
@@ -1660,6 +1977,15 @@ void main(){
       controls.update();
 
       for (const b of billboards) b.quaternion.copy(camera.quaternion);
+
+      // 黑洞光子环：朝向相机（屏幕空间现象，需要始终正面朝向观察者）
+      if (bhRings.length) {
+        for (const r of bhRings) {
+          if (!r.visible) continue;
+          r.quaternion.copy(camera.quaternion);
+        }
+      }
+
       for (const s of spinners) s.obj.rotation.y += s.speed * dt;
 
       if (view === 'system' && bodies.length) {
@@ -1675,14 +2001,11 @@ void main(){
           }
           followPrev.copy(followBody.pos);
         }
-        // 选中框 / 悬停环跟着天体
-        const selPid = selectedPid != null && systemPicks.some(p => p.data.id === selectedPid) ? selectedPid : focusPid;
-        const sb = selPid == null ? null : bodyById[selPid];
-        if (sb) reticle.position.copy(sb.pos);
+        // 悬停环跟着天体（选中框已移除）
         if (hover && hover.kind === 'planet' && bodyById[hover.data.id]) hoverRing.position.copy(bodyById[hover.data.id].pos);
       }
 
-      // 最小屏幕尺寸（选中框 / 悬停环不至于缩成看不见）
+      // 最小屏幕尺寸（悬停环不至于缩成看不见）
       const tanHalf = Math.tan(camera.fov * DEG / 2);
       const applyMin = (spr, world, minFrac) => {
         if (!minFrac) return;
@@ -1690,9 +2013,7 @@ void main(){
         const s = Math.max(world || 0, minFrac * d * tanHalf * 2);
         spr.scale.set(s, s, 1);
       };
-      applyMin(reticle, reticle.userData.world, reticle.userData.minFrac);
       applyMin(hoverRing, hoverRing.userData.world, hoverRing.userData.minFrac);
-      reticle.material.rotation = uTime.value * 0.35;
 
       // 标签是固定屏幕尺寸，偏移要按距离换算成世界单位，才能始终贴在天体上/下方
       for (const a of labelAnchors) {
@@ -1726,6 +2047,16 @@ void main(){
     pickList = galaxyPicks;
     resize();
     window.addEventListener('resize', resize);
+
+    // 吸积盘噪声贴图：异步加载。就绪后若正停在黑洞恒星系里，重建一次
+    // （重建的目的是让盘层拿到真贴图，而不是当初的兜底灰纹）
+    loadAcdiskTextures(() => {
+      const st = currentStar;
+      if (view === 'system' && st && st.type === 'BlackHole') {
+        showSystem(st.id, focusPid, false);   // 用 focusPid，不能引 selectedPid 冲掉当前选中
+      }
+    });
+
     rafId = requestAnimationFrame(frame);
 
     /** 开/关渲染循环（3D 面板隐藏时必须关掉：否则每帧仍在跑 composer.render + 标签避让） */
@@ -1754,6 +2085,14 @@ void main(){
       setCosmicMode,
       showGalaxy,
       showSystem,
+      // 调试/回归：暴露场景与盘层信息（只读，不影响渲染）
+      _debug: {
+        scene,
+        camera,
+        controls,
+        get acdiskTex() { return acdiskTextures; },
+        get acdiskReady() { return acdiskReady; },
+      },
       // 3D 关闭时表格选中不需要回传 3D（省掉 pickList.find + 投影 + 标签重算）
       setSelected(pid) { selectedPid = pid; if (active) applySelection(); },
       setTimeScale(k) { timeScale = Math.max(0, +k || 0); },

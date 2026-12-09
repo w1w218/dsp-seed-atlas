@@ -23,8 +23,14 @@ public static class Renderer
             File.Copy(f, Path.Combine(dir, Path.GetFileName(f)), true);
 
         string libSrc = Path.Combine(AppContext.BaseDirectory, "lib");
-        foreach (var f in Directory.GetFiles(libSrc))
-            File.Copy(f, Path.Combine(libOut, Path.GetFileName(f)), true);
+        // 递归复制：lib 下有 textures 子目录（吸积盘噪声贴图）
+        foreach (var f in Directory.GetFiles(libSrc, "*", SearchOption.AllDirectories))
+        {
+            string rel = f.Substring(libSrc.Length).TrimStart(Path.DirectorySeparatorChar);
+            string dst = Path.Combine(libOut, rel);
+            Directory.CreateDirectory(Path.GetDirectoryName(dst));
+            File.Copy(f, dst, true);
+        }
 
         // 数据：window.GALAXY = {...};  —— file:// 下用 <script src> 加载（fetch 会被 CORS 拦）
         string json = File.ReadAllText(jsonPath);

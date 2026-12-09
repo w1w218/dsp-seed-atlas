@@ -443,6 +443,7 @@
       onPickPlanet: pid => selectPlanet(pid, false),
       onEnterStar: (starId, pid) => enterStarSystem(starId, pid),
     });
+    window.__V3D__ = V3D;      // 调试/回归脚本访问点（只读）
     // 已保存的状态是「3D 关」时：不能一开始就满速跑渲染（本函数只在需要 3D 时调用，
     // 但深链/双击跳转会先 apply3DLayout 打开，这里保持与当前布局一致）
     V3D.setActive(!document.getElementById('pane-map').classList.contains('no3d'));
