@@ -144,6 +144,7 @@ DspPlan.exe apply  "$O\single-84272982\galaxy.json"
 DspSave.exe --save   <dsv> [--out <csv>] [--space 0/1] [--mine 0/1]   # → saveX*.csv
 DspSave.exe --merge  <dsv> --galaxy <galaxy.json>                      # → 写回 galaxy.json
 DspSave.exe --header <dsv>                                             # → 单行 JSON（毫秒级，只读头部）
+DspSave.exe --cosmic <dsv> [--galaxy <galaxy.json>] [--out <cosmic.json>]  # → 宇宙讯息清单
 ```
 
 - `--header` 输出 `{gameName, seed, starCount, resourceMultiplier, gameTick, starNameLCID}`，
@@ -154,6 +155,14 @@ DspSave.exe --header <dsv>                                             # → 单
   `stars[].hiveCount` / `dyson`、`meta.save`（含 tick / tinders）
 - 不动 `plan` 区块与 `veins[].initialAmount`；备份 `galaxy.json.bak-merge`，报告 `merge-report.txt`
 - 实测 931MB 档：merge 8.4s
+
+- `--cosmic` 输出 21 条宇宙讯息（坐标 + 最近恒星 + 到该星/到出生星距离 + 是否已发现）。
+  **坐标是游戏内置常量，与种子/存档无关**；存档只用于判定 `featureKeys` 里的 `3500000 + id`。
+  带上 `--galaxy` 才能给出恒星中文名（否则只有 ID 和距离）。默认输出到 stdout，
+  `--out` 写文件；坐标单位是 uPosition 原始整数（1 光年 = 2,400,000 u）。
+- `DspView --galaxy <g.json> --cosmic <cosmic.json> [--serve]`：把讯息数据注入网页。
+  不带 `--cosmic` 时页面会提示缺数据（不影响星图）。
+- 脚本已自动化：`dsp.ps1 merge` 会顺带跑 `--cosmic` 并重建 web；`dsp.ps1 serve` 自动带 `--cosmic`。
 
 ### 诊断开关 `DSP_TRACE`（默认关闭，零开销）
 

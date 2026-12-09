@@ -7,6 +7,7 @@
 - **`COMMANDS.md`** — 所有 CLI 用法、双击菜单、端到端流程（**先看这个**）
 - `mechanics.md` — 机制逆向笔记（种子 → 星系 → 恒星 → 行星 → 矿脉）
 - `SAVE-FORMAT.md` / `SAVE-EXTRACT.md` — 存档二进制格式（权威）与提取规格
+  （**宇宙讯息**在 `SAVE-EXTRACT.md` 的同名章节）
 - `SEARCHER-PLAN.md` / `FEASIBILITY.md` / `FLOAT-NOTES.md` — 搜索器方案 / 可行性 / 浮点精度
 - `PLANNER-DESIGN.md` / `PLANNER-IMPL.md` — 规划器设计 / 实现
 - `VIEWER-PLAN.md` / `VIEWER-IMPL.md` — 浏览器方案 / 实现
@@ -346,3 +347,73 @@ DspFindSeed-3.1\DspFindSeed\      验证基座（A2 后退为验证用，不参�
   （实测 `protoId=2103`），**不会随游戏进程变大**；后期档 prebuild 池几乎为空（建筑已建成，规模体现在 `entityCursor`）
 - **新增诊断开关** `DSP_TRACE=ENTITY|PREBUILD|CRAFT|PCSTAT`（默认关闭）：逐阶段偏移 / 逐元素明细 / paramCount 直方
 - **当前剩余**：仅视觉人工核对（轨道倾角/经度方向、恒星系内标签重叠），无已知代码缺陷
+
+## 2026-12-09：宇宙讯息解析 + 页签（✅ 已完成）
+
+游戏 0.10.35.29659 把原 `CosmicMessageManager` 重构成通用 `DoodadManager`，
+宇宙讯息成为 `CanBeCosmicMessage=true` 的子集。本次从零支持并按用户定稿做成页签展示。
+
+**核心结论：坐标是内置常量，不需要读存档**
+
+- `CosmicMessageProto.Position` 在 `resources.assets`（path_id=138804），**与种子、存档都无关**
+- 共 21 条（ID 1~19、99、100），ID 20~98 不存在
+- 存档只提供「是否已发现」：`GameHistoryData.featureKeys` 含 `3500000 + cosmicMsgProtoId`
+- 4 种宇宙讯息外观（`DoodadProtoSet` path_id=138805，`CanBeCosmicMessage=true`）：
+
+  | Doodad ID | 容器名 | 采集品 | 数量 |
+  |---|---|---|---|
+  | 1 | 伊卡洛斯原型机 | 代达罗斯 | 1 |
+  | 2 | 月球残骸 | 月球车 | 4 |
+  | 3 | 彩虹猫 | 彩虹猫植被（界面「神秘终端」） | 10 |
+  | 4 | echo | 纸飞机 | 4 |
+
+  其余 5 条是普通摆件（天外陨石/废弃货船/黑石碑/废弃太空站/黑雾通讯器），
+  其中「全息栏杆 / 烟花发射器 / 陨石矿晶 / 奇异方块」都来自废弃货船与天外陨石，**不是宇宙讯息**。
+
+**坐标与距离口径（本轮踩过的坑，务必记住）**
+
+- 游戏星图直接显示 **uPosition 原始整数**，不做换算（实测玩家位置 `-7786, -2320, -37796`；
+  行星在公转，末几位一直在变）
+- 换算阈值（`UIStarmap` 逐字对照）：`<50` 已靠近 / `<5000` 米 / `<2,400,000` 日距(÷40000) / 否则光年(÷2400000)
+- 即 **1 光年 = 2,400,000 u = 60 日距**
+- 「距离 x.xx 光年」算的是 `(目标 − 玩家).magnitude ÷ 2400000`，基准是**玩家当前位置**。
+  本工具用出生星作固定基准（出生星在原点时两者等价），所以数值等于「站在出生星球时」看到的距离
+
+**实现**
+
+- 数据固化 `src/data/json/cosmic.json`：DspCore48 虽引用游戏 DLL，但 `LDB` 走 `UnityEngine.Resources`，
+  独立进程抛 `ECall methods must be packaged into a system module`，必须构建期解码后随程序发布
+  （解码脚本 `ref/tools-extract/export_cosmic.py`）
+- `DspCore48/CosmicMessageExtractor.cs`：坐标 + 最近恒星 + 到出生星距离 + 发现状态
+- `DspCore48/HistoryExtractor.cs`：直接扫 `3500001..3500100` 的 int32。
+  **不做 history 段顺序解析**——它前面是变长的 `gameAchievement`/`preferences`，
+  按结构假设扫描会误命中（实测把浮点当数组，一度读出 5601 个假 key）
+- `DspSave --cosmic <dsv> [--galaxy <json>] [--out <json>]`
+- `DspView --cosmic <json>`：注入 `window.COSMIC`；新增「宇宙讯息」页签 + 星图三态开关
+
+**界面**
+
+- 页签：`3D 星图` / `宇宙讯息`。切页时 `V3D.setActive(map && !off)` —— 不加会让渲染循环在后台满速跑，
+  重现 §11 那个卡顿问题（实测切页后 0 帧/秒）
+- 星图三态（`#f-cosmic`，存 localStorage）：
+  | 值 | 可见子对象（21 条全未发现时） |
+  |---|---|
+  | `off`（默认） | 0 |
+  | `undiscovered` | 63 = 21 × 3（品红环 + 青色脉冲 + 标签） |
+  | `all` | 63（有已发现时更多；已发现 = 2 个对象，无脉冲环） |
+- 列表列：ID / 外观 / 可采集 / 宇宙坐标 uPosition / 最近恒星 / 到该星 / 到出生星 / 状态
+  「隐藏已发现」默认开启；两个 ly 列左对齐（`c-ly`，与表格其他列一致）
+- 坐标换算到场景：`kc = starK / 2,400,000`，与恒星共用同一个星图归一化系数
+
+**验证**
+
+- 21 条坐标全部解出，距离原点 7~47 ly（星系半径约 43 ly，量级自洽）
+- 真实存档（982-Z01-143）：21 条全部未发现（`featureKeys` 无 3500000+，与用户确认一致）
+- 构造 3 已发现 / 18 未发现的数据：`undiscovered` = 54、`all` = 60，符合上述对象数设计
+- 3D 开关回归（`check_switch.js`）全部通过，原有功能未受影响
+
+**待办**
+
+- 「外观」列按 msgId 在 4 种外观间轮转，不是玩家实际遇到的。真实值在 `doodadSaveDatas`
+  （objKey = `1000000 + 对象编号`），但对象编号→cosmicMsgProtoId 的映射需重建整个 `doodadObjPool`
+  顺序（21 讯息 + 1 通讯器 + 约 500 摆件），收益低于成本，暂不处理

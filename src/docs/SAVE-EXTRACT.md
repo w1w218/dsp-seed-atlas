@@ -136,8 +136,88 @@ themeIds/lcid/黑雾战斗设置/gd11 两个环境模式 bool）+ `ImportRuntime
   - 已建：节点 sp>0、框架 spA+spB>0（池内逐条）
   - `rocketCursor/rocketRecycleCursor`（在途火箭）；`sailCursor`（太阳帆，在 swarm 内，未取）
 
-## 建议实现顺序（用户定稿 2026-10-23）
+## 宇宙讯息（Cosmic Message）—— 2026-12-09 新增
 
+> 游戏 0.10.35.29659 起把原 `CosmicMessageManager` 重构成通用 `DoodadManager`，
+> 宇宙讯息成为其中 `CanBeCosmicMessage=true` 的子集。
+
+### 关键结论：坐标不需要从存档读
+
+`CosmicMessageProto.Position` 是**游戏内置常量**（`resources.assets` 里
+`CosmicMessageProtoSet`，path_id=138804），与种子、存档都无关。
+共 **21 条**（ID 1~19、99、100），ID 20~98 不存在。
+
+换算（游戏 `UIStarmap` 三档阈值，逐字对照反编译）：
+
+| 距离 | 显示 | 换算 |
+|---|---|---|
+| &lt; 50 u | 已靠近 | — |
+| &lt; 5,000 u | 距离米 | 原值 |
+| &lt; 2,400,000 u | 距离日距 | ÷ 40,000 |
+| ≥ 2,400,000 u | **距离光年** | **÷ 2,400,000** |
+
+即 **1 光年 = 2,400,000 uPosition = 60 日距**。
+
+⚠️ 防坑：游戏里的「距离 x.xx 光年」算的是
+`(目标.uPosition − 玩家.uPosition).magnitude ÷ 2400000`，
+基准是**玩家当前位置**，不是宇宙原点。本工具用固定参考点（出生星），
+所以数值等同于「玩家站在出生星球时」看到的距离。
+玩家跑到外星系后，游戏内数字会变小，那是正常的。
+
+原始坐标本身：proto `Position` 的 uPosition 实测 7~47 ly（星系半径约 43 ly）。
+
+### 4 种宇宙讯息与可采集摆设
+
+`DoodadProtoSet`（path_id=138805）里 `CanBeCosmicMessage=true` 的只有 4 条；
+实际采集到的是 `DecorationVegeIds` 指向的 `VegeProto`（path_id=138822）条目：
+
+| Doodad ID | 讯息容器名 | 采集品（Vege） | 数量 | 冷却 tick |
+|---|---|---|---|---|
+| 1 | 伊卡洛斯原型机 | 代达罗斯 | 1 | 432000 |
+| 2 | 月球残骸 | 月球车 | 4 | 216000 |
+| 3 | 彩虹猫 | 彩虹猫植被（语言表显示「神秘终端」） | 10 | 216000 |
+| 4 | echo | 纸飞机 | 4 | 216000 |
+
+其余 5 条是普通摆件（`CanBeDoodad=true`，不会作为宇宙讯息出现）：
+黑雾通讯器（和平雕像）、天外陨石（陨石晶体×50）、废弃货船
+（全息栏杆×100 / 烟花发生器×20 / 奇异方块×10）、黑石碑、废弃太空站。
+
+> 容易混淆：用户常提到的「全息栏杆 / 烟花发射器 / 陨石矿晶 / 奇异方块」
+> 都是**普通摆件**，不来自宇宙讯息。
+
+### 已发现判定
+
+`DoodadManager.RegisterDoodadObjFounded` 在玩家靠近/交互时调用
+`history.RegFeatureKey(3500000 + cosmicMsgProtoId)`，落盘在
+`GameHistoryData.featureKeys`（HashSet&lt;int&gt;）。
+
+实现：`HistoryExtractor` 直接在存档里按 4 字节步进扫 `3500001..3500100`
+的 int32 小端。不做 history 段整体顺序解析——它前面是变长的
+`gameAchievement` / `preferences`，偏移随存档漂移，按结构假设扫描会误命中
+（实测把浮点数据当成数组）。
+
+号段独占性保证不误判：`GameHistoryData` 中 1000000+ 摆件 / 2000000+ 科技 /
+3000000+ 建厂 / 3500000+ 宇宙讯息各占独立区段。
+
+**局限**：无法区分「已发现」与历史遗留的失效标记，也拿不到交互时间。
+对「找没找到、去哪找」够用。
+
+### 实现与入口
+
+- 数据固化：`src/data/json/cosmic.json`（由 `ref/tools-extract/export_cosmic.py` 生成）
+  —— DspCore48 虽引用游戏 DLL，但 `LDB` 走 `UnityEngine.Resources`，
+  独立进程跑会抛 `ECall methods must be packaged into a system module`，
+  因此必须在构建期解码后随程序发布。
+- 解析：`DspCore48/CosmicMessageExtractor.cs`（坐标 + 最近恒星 + 发现状态）
+- CLI：`DspSave --cosmic <dsv> [--galaxy <galaxy.json>] [--out <json>]`
+- 展示：`DspView --galaxy <g.json> --cosmic <cosmic.json>`，页签「宇宙讯息」；
+  星图三态开关（不显示 / 只显示未发现 / 显示全部）。
+
+> 外观 protoId 在存档 `doodadSaveDatas` 里有记录（objKey = 1000000+objId），
+> 但本实现未使用：key 是**对象编号**而非 cosmicMsgProtoId，映射需要重建
+> 整个 doodadObjPool 顺序，收益低于成本；表中外观按 msgId 轮转展示作参考。
+
+## 建议实现顺序（用户定稿 2026-10-23）
 1. ✅ S1 存档解析基础（头部 + gameDesc + scanned 矿脉 + 黑雾战斗设置）
 2. ✅ A 黑雾提取（hive 摘要 + tinder + relay 地面基地数）
 3. ✅ B 建筑检测（factory 实体数）——**只要"有建筑=已开发"，不解析工厂明细**（用户明确）
