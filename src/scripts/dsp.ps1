@@ -342,6 +342,18 @@ function Do-Merge {
     Assert-SaveMatchesGalaxy $script:Ctx.Save $gal
     Invoke-Step $ExeSave @('--merge', $script:Ctx.Save, '--galaxy', $gal) (Get-LogFile 'merge')
     Say-Ok '已更新名字 / 剩余储量 / 已探索 / 工厂 / 戴森球 / 黑雾'
+
+    # 宇宙讯息：坐标是内置常量，存档只提供「已发现」标记，因此跟着融合一起刷
+    $cosmic = Join-Path (Get-OutDir $seed) 'cosmic.json'
+    Invoke-Step $ExeSave @('--cosmic', $script:Ctx.Save, '--galaxy', $gal, '--out', $cosmic) (Get-LogFile 'cosmic')
+    Say-Ok ('宇宙讯息已更新（' + $cosmic + '）')
+
+    # 重新生成 web（不带 --serve）：服务已在跑时也要让页面拿到新 galaxy + cosmic
+    if (Test-Path $ExeView) {
+        Invoke-Step $ExeView @('--galaxy', $gal, '--cosmic', $cosmic) (Get-LogFile 'view-render')
+        Say-Ok '网页数据已重新生成'
+    }
+
     Say-Warn '浏览器里按 F5 刷新即可（服务无需重启）'
 }
 
@@ -408,7 +420,11 @@ function Do-Serve {
 
     if ($procs.Count -eq 0) {
         Say-Head ('启动网页服务  端口 ' + $RunPort)
-        $argLine = '--galaxy "' + $gal + '" --serve --port ' + $RunPort
+        # 宇宙讯息数据（DspSave --cosmic 产出）：存在就带上，没做融合则只有列表而没有已发现状态
+        $cosmic = Join-Path (Get-OutDir $script:Ctx.Seed) 'cosmic.json'
+        $cosmicArg = if (Test-Path $cosmic) { ' --cosmic "' + $cosmic + '"' } else { '' }
+        if (-not $cosmicArg) { Say-Warn '无 cosmic.json（先做 3) 存档融合 可生成），宇宙讯息页签将提示缺数据' }
+        $argLine = '--galaxy "' + $gal + '"' + $cosmicArg + ' --serve --port ' + $RunPort
         Start-Process -FilePath $ExeView -ArgumentList $argLine -WorkingDirectory $ViewWork -WindowStyle Hidden
 
         $ok = $false
