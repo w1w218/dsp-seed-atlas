@@ -10,6 +10,11 @@ namespace DspView;
 /// 可选 cosmic（DspSave --cosmic 的输出）一并注入 window.COSMIC。</summary>
 public static class Renderer
 {
+    /// <summary>项目版本号，取自程序集版本（源头是 Directory.Build.props 的 DspVersion；
+    /// 格式化为 Major.Minor.Patch，去掉 AssemblyVersion 补的第四段 0）。</summary>
+    public static readonly string AppVersion =
+        typeof(Renderer).Assembly.GetName().Version.ToString(3);
+
     public static string Build(string galaxyPath, string cosmicPath = null)
     {
         string jsonPath = Path.GetFullPath(galaxyPath);
@@ -35,6 +40,7 @@ public static class Renderer
         // 数据：window.GALAXY = {...};  —— file:// 下用 <script src> 加载（fetch 会被 CORS 拦）
         string json = File.ReadAllText(jsonPath);
         var sb = new StringBuilder();
+        sb.Append("window.DSP_VERSION = ").Append(JsonConvert.ToString(AppVersion)).Append(";\n");
         sb.Append("window.GALAXY = ").Append(json).Append(";\n");
 
         if (!string.IsNullOrEmpty(cosmicPath) && File.Exists(cosmicPath))

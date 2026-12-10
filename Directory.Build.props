@@ -10,6 +10,21 @@
     <DspManagedDir>$(DspGameDir)\DSPGAME_Data\Managed</DspManagedDir>
   </PropertyGroup>
 
+  <!--
+    项目版本号 —— 全仓库唯一源头。
+      改这里即可同步：程序集版本（exe/dll 属性）、DspView 网页的 window.DSP_VERSION、
+      dsp.ps1 菜单与 status 显示的版本。各工程/脚本/网页一律不得再写死版本号。
+  -->
+  <PropertyGroup>
+    <DspVersion>1.0.0</DspVersion>
+    <Version>$(DspVersion)</Version>
+    <AssemblyVersion>$(DspVersion).0</AssemblyVersion>
+    <FileVersion>$(DspVersion).0</FileVersion>
+    <InformationalVersion>$(DspVersion)</InformationalVersion>
+    <!-- 不把 git 提交号拼进 InformationalVersion，保持版本串干净 -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+
   <Target Name="DspCheckGameDir" BeforeTargets="ResolveAssemblyReferences"
           Condition="'$(DspNeedsGameDll)' == 'true'">
     <Error Condition="!Exists('$(DspManagedDir)\Assembly-CSharp.dll')"

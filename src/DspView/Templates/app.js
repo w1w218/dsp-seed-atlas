@@ -601,6 +601,12 @@
   // proto 坐标是 uPosition（整数 8 位），换成 ly 后保留 1 位小数
   function fmtLy(u) { return (u / 2400000).toFixed(1); }
 
+  // 版本号：由 DspView 渲染时注入 window.DSP_VERSION（源头 = Directory.Build.props 的 DspVersion）
+  function initVersion() {
+    const el = document.getElementById('ver');
+    if (el && window.DSP_VERSION) el.textContent = 'v' + window.DSP_VERSION;
+  }
+
   // ============ 启动 ============
   (async () => {
     G = await loadData();
@@ -610,6 +616,7 @@
       return;
     }
     document.getElementById('title').textContent = `seed ${G.meta.seed}　${G.meta.save ? G.meta.save.gameName : '未融合存档'}`;
+    initVersion();
     buildRows();
     renderAlert();
     initControls();

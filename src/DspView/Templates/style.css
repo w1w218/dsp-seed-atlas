@@ -29,6 +29,7 @@ header { flex: 0 0 auto; border-bottom: 1px solid var(--line); background: var(-
 
 #toolbar { display: flex; align-items: center; gap: 8px; padding: 7px 10px; flex-wrap: wrap; }
 .title { font-weight: 700; color: var(--accent); margin-right: 6px; }
+.ver { color: var(--fg-dim); font-size: 11px; margin-right: 8px; opacity: .75; }
 #toolbar input, #toolbar select {
   background: var(--bg3); color: var(--fg); border: 1px solid var(--line);
   border-radius: 4px; padding: 4px 6px; font-size: 12px;

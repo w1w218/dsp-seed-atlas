@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     DSP 工具台：把「初始生成 / 规划 / 存档融合 / 渲染服务」串成菜单或子命令。
 
@@ -36,20 +36,55 @@ $ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
 
 # ============================ 路径常量 ============================
-$ScriptDir = $PSScriptRoot                     # dsp\src\scripts
-$SrcRoot   = Split-Path -Parent $ScriptDir     # dsp\src
-$DspRoot   = Split-Path -Parent $SrcRoot       # dsp
-$OutRoot   = Join-Path $SrcRoot 'DspSearcher\bin\Debug\net48\search-out'   # 与 DspSearcher 默认输出一致
-$LogDir    = Join-Path $DspRoot '_scratch\logs'
-$StateFile = Join-Path $DspRoot '_scratch\dsp-state.json'
-$ServeFile = Join-Path $DspRoot '_scratch\dsp-serve.json'
+# 支持两种布局：开发态（scripts 在 src\scripts 下，exe 在 <proj>\bin\...）与发布包（exe 与 scripts 同级）。
+$ScriptDir = $PSScriptRoot                     # 开发: dsp\src\scripts   发布: <包>\scripts
+$SrcRoot   = Split-Path -Parent $ScriptDir     # 开发: dsp\src          发布: <包>
+$DspRoot   = Split-Path -Parent $SrcRoot       # 开发: dsp              发布: <包>的上级
 
-$ExeSearch = Join-Path $SrcRoot 'DspSearcher\bin\Debug\net48\DspSearcher.exe'
-$ExePlan   = Join-Path $SrcRoot 'DspPlan\bin\Release\net8.0\DspPlan.exe'
-$ExeSave   = Join-Path $SrcRoot 'DspSave\bin\Debug\net8.0\DspSave.exe'
-$ExeView   = Join-Path $SrcRoot 'DspView\bin\Debug\net8.0\DspView.exe'
-$ViewWork  = Join-Path $SrcRoot 'DspView\bin\Debug\net8.0'
-$PlanOut   = Join-Path $SrcRoot 'DspPlan\bin\Release\net8.0\out'
+# 发布包形态判定：与 scripts 同级存在 DspSearcher 目录
+$IsRelease = Test-Path (Join-Path $SrcRoot 'DspSearcher\DspSearcher.exe')
+
+if ($IsRelease) {
+    $ExeSearch = Join-Path $SrcRoot 'DspSearcher\DspSearcher.exe'
+    $ExePlan   = Join-Path $SrcRoot 'DspPlan\DspPlan.exe'
+    $ExeSave   = Join-Path $SrcRoot 'DspSave\DspSave.exe'
+    $ExeView   = Join-Path $SrcRoot 'DspView\DspView.exe'
+    $ViewWork  = Join-Path $SrcRoot 'DspView'
+    $PlanOut   = Join-Path $SrcRoot 'DspPlan\out'
+    $OutRoot   = Join-Path $SrcRoot 'DspSearcher\search-out'
+    $ScratchRoot = $SrcRoot                    # 发布包把状态/日志放在自己的目录下
+} else {
+    $ExeSearch = Join-Path $SrcRoot 'DspSearcher\bin\Debug\net48\DspSearcher.exe'
+    $ExePlan   = Join-Path $SrcRoot 'DspPlan\bin\Release\net8.0\DspPlan.exe'
+    $ExeSave   = Join-Path $SrcRoot 'DspSave\bin\Debug\net8.0\DspSave.exe'
+    $ExeView   = Join-Path $SrcRoot 'DspView\bin\Debug\net8.0\DspView.exe'
+    $ViewWork  = Join-Path $SrcRoot 'DspView\bin\Debug\net8.0'
+    $PlanOut   = Join-Path $SrcRoot 'DspPlan\bin\Release\net8.0\out'
+    $OutRoot   = Join-Path $SrcRoot 'DspSearcher\bin\Debug\net48\search-out'
+    $ScratchRoot = Join-Path $DspRoot '_scratch'
+}
+
+$LogDir    = Join-Path $ScratchRoot 'logs'
+$StateFile = Join-Path $ScratchRoot 'dsp-state.json'
+$ServeFile = Join-Path $ScratchRoot 'dsp-serve.json'
+
+# 版本号：开发态读 Directory.Build.props（唯一源头）；发布包读包内 version.txt
+$DspVersion = '?'
+$propsPath  = Join-Path $DspRoot 'Directory.Build.props'
+$verPath    = Join-Path $SrcRoot 'version.txt'
+if (Test-Path $propsPath) {
+    try {
+        $x = [xml](Get-Content $propsPath -Raw)
+        $n = $x.Project.PropertyGroup.ChildNodes | Where-Object { $_.Name -eq 'DspVersion' } | Select-Object -First 1
+        if ($n -and $n.InnerText) { $DspVersion = $n.InnerText.Trim() }
+    } catch { }
+}
+if ($DspVersion -eq '?' -and (Test-Path $verPath)) {
+    try {
+        $v = (Get-Content $verPath -Raw).Trim()
+        if ($v) { $DspVersion = $v }
+    } catch { }
+}
 
 $EnvPort = 0
 if ($env:DSP_PORT) { try { $EnvPort = [int]$env:DSP_PORT } catch { } }
@@ -486,7 +521,7 @@ function Get-GalaxyInfo([string]$path) {
 }
 
 function Show-Status {
-    Say-Head '环境'
+    Say-Head ('环境   版本 v' + $DspVersion)
     $exes = @(
         @{ N = 'DspSearcher (x86 精算)'; P = $ExeSearch },
         @{ N = 'DspPlan (Release)';      P = $ExePlan },
@@ -689,6 +724,7 @@ function Show-Menu {
         $saveTxt = if ($script:Ctx.Save) { Split-Path -Leaf $script:Ctx.Save } else { '未选' }
         Write-Host '============================================================' -ForegroundColor Cyan
         Write-Host ' DSP 工具台' -ForegroundColor White
+        Write-Host (' v' + $DspVersion) -ForegroundColor DarkGray
         Write-Host (' 当前  seed=' + $seedTxt + '  倍率=' + $script:Ctx.Mult + '  规划=' + $script:Ctx.Seconds +
                     's  线程=' + $(if ($script:Ctx.Threads -gt 0) { $script:Ctx.Threads } else { '自动' })) -ForegroundColor DarkGray
         Write-Host ('       存档=' + $saveTxt + '  服务=' + $svc + '  端口=' + $RunPort) -ForegroundColor DarkGray

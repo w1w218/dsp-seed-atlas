@@ -5,6 +5,7 @@
 ## 快速导航
 
 - **`COMMANDS.md`** — 所有 CLI 用法、双击菜单、端到端流程（**先看这个**）
+- **`../../CHANGELOG.md`** — 版本变更记录（当前版本号见根目录 `Directory.Build.props`）
 - `mechanics.md` — 机制逆向笔记（种子 → 星系 → 恒星 → 行星 → 矿脉）
 - `SAVE-FORMAT.md` / `SAVE-EXTRACT.md` — 存档二进制格式（权威）与提取规格
   （**宇宙讯息**在 `SAVE-EXTRACT.md` 的同名章节）
