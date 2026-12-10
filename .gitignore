@@ -27,6 +27,12 @@ src/data/_1502_dirs.json
 # 私有参考资料（反编译产物 / 第三方参考项目，只留本地）
 ref/
 
+# 发布包产物（pack-release.ps1 生成，可随时重建）
+dist/
+
+# 运行时写入的游戏目录配置（各人本机路径，勿提交）
+game-dir.txt
+
 # 游戏原始资源块（代码只读 XML）
 **/prototypes/*.dat
 
