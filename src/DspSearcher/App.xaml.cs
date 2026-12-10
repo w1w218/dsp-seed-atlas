@@ -8,10 +8,23 @@ namespace DspSearcher;
 public partial class App : Application
 {
     /// <summary>入口：--headless [--from N] [--to N] [--threads N] [--resume checkpoint] 无窗口运行；
-    /// 无参数启动 WPF 界面。headless 进程无任何窗口 → 无“失焦”事件 → 不会被 Win11 异构调度赶到 E 核。</summary>
+    /// 无参数启动 WPF 界面。headless 进程无任何窗口 → 无“失焦”事件 → 不会被 Win11 异构调度赶到 E 核。
+    ///
+    /// 注意：本方法**不得引用任何 UnityEngine / 游戏类型**，否则 JIT 会在挂上 AssemblyResolve
+    /// 之前就去解析程序集，发布包（不含游戏 DLL）会直接崩在加载阶段。</summary>
     [STAThread]
     public static void Main(string[] args)
     {
+        DspCore.GameAssemblies.Hook();
+        if (args.Length > 0) DspCore.GameAssemblies.SetupConsole();   // 有参数=命令行模式，需要正确的中文输出
+
+        // --set-game-dir：配置游戏安装目录（发布包不含游戏文件，首次使用需指向自己的游戏）
+        if (args.Length > 1 && args[0] == "--set-game-dir")
+        {
+            Environment.ExitCode = SetGameDir(args[1]);
+            return;
+        }
+
         if (args.Length > 0 && args[0] == "--headless")
         {
             RunHeadless(args);
@@ -28,8 +41,46 @@ public partial class App : Application
             Environment.ExitCode = Enrich.Run(args[1], Console.WriteLine);
             return;
         }
+        if (!DspCore.GameAssemblies.IsAvailable)
+        {
+            // GUI 也需要游戏程序集；弹窗提示而不是静默崩溃
+            Console.Error.WriteLine(DspCore.GameAssemblies.MissingMessage());
+            try
+            {
+                MessageBox.Show(DspCore.GameAssemblies.MissingMessage(), "DSP 工具台 — 需要配置游戏目录",
+                    MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            catch { }
+            Environment.ExitCode = 3;
+            return;
+        }
+
         var app = new App();
         app.Run(new MainWindow());
+    }
+
+    /// <summary>写入 game-dir.txt 并回读确认。返回 0 成功 / 1 失败。</summary>
+    private static int SetGameDir(string dir)
+    {
+        if (DspCore.GameAssemblies.SaveGameDir(dir))
+        {
+            Console.WriteLine($"已配置游戏目录：{DspCore.GameAssemblies.ManagedDir}");
+            Console.WriteLine($"配置文件：{Path.Combine(AppContext.BaseDirectory, "game-dir.txt")}");
+            return 0;
+        }
+        Console.WriteLine($"配置失败：该目录下找不到 DSPGAME_Data\\Managed\\Assembly-CSharp.dll");
+        Console.WriteLine($"  传入值：{dir}");
+        Console.WriteLine($"  期望形如：<Steam 库>\\steamapps\\common\\Dyson Sphere Program");
+        return 1;
+    }
+
+    /// <summary>缺游戏程序集时的统一友好退出（写日志 + 控制台 + 退出码 3）。</summary>
+    private static void FailNoGameDir(Action<string> log)
+    {
+        string msg = DspCore.GameAssemblies.MissingMessage();
+        log?.Invoke("ERROR: 未找到游戏程序集，已中止");
+        Console.Error.WriteLine(msg);
+        Environment.Exit(3);
     }
 
     /// <summary>调试：用游戏自身 GameData.Import 读档，打印 factoryCount 等（验证字节解析的权威参照）。</summary>
@@ -93,6 +144,20 @@ public partial class App : Application
         bool computeMine = true;
         try
         {
+            // 前置检查必须在解析参数之前：--resume 分支会在循环内直接构造 Searcher 并读 balance.json
+            if (!DspCore.GameAssemblies.IsAvailable)
+                FailNoGameDir(Log);
+
+            string balancePath = Path.Combine(AppContext.BaseDirectory, "data", "balance.json");
+            if (!File.Exists(balancePath))
+            {
+                Log("ERROR: 缺少 data\\balance.json，发布包不完整");
+                Console.Error.WriteLine(
+                    $"缺少数据文件：{balancePath}" + Environment.NewLine +
+                    "发布包不完整，请重新解压完整压缩包（data\\ 目录必须与 exe 同级）。");
+                Environment.Exit(3);
+            }
+
             var cfg = new SearchConfig();
             for (int i = 1; i < args.Length; i++)
             {

@@ -20,6 +20,29 @@ public static class Program
 {
     public static int Main(string[] args)
     {
+        // 发布包不含游戏程序集（版权原因），先挂解析钩子再从用户目录按需加载。
+        // 本方法只做参数分派，游戏类型一律在 RunXxx 方法里使用。
+        DspCore.GameAssemblies.Hook();
+        DspCore.GameAssemblies.SetupConsole();
+
+        if (args.Length > 1 && args[0] == "--set-game-dir")
+        {
+            if (DspCore.GameAssemblies.SaveGameDir(args[1]))
+            {
+                Console.WriteLine($"已配置游戏目录：{DspCore.GameAssemblies.ManagedDir}");
+                Console.WriteLine($"配置文件：{Path.Combine(AppContext.BaseDirectory, "game-dir.txt")}");
+                return 0;
+            }
+            Console.WriteLine("配置失败：该目录下找不到 DSPGAME_Data\\Managed\\Assembly-CSharp.dll");
+            Console.WriteLine($"  传入值：{args[1]}");
+            return 1;
+        }
+
+        return Run(args);
+    }
+
+    static int Run(string[] args)
+    {
         string save = null, galaxy = null, outCsv = null, header = null;
         bool space = true, mine = true, merge = false, cosmic = false;
 
@@ -100,6 +123,13 @@ public static class Program
         if (cosmic)
         {
             return RunCosmic(save, galaxy, outCsv);
+        }
+
+        // 存档解析/融合要用生成引擎（LDB 原型表 + 游戏数学），先确认游戏程序集可用
+        if (!DspCore.GameAssemblies.IsAvailable)
+        {
+            Console.Error.WriteLine(DspCore.GameAssemblies.MissingMessage());
+            return 3;
         }
 
         GenApi.EnsureInit();
