@@ -63,11 +63,19 @@ static class ParallelSearch
     public static GlobalBest Run(CostModel model, List<Slot> slots, List<Candidate> pool,
         int threads, TimeSpan budget, int seed, Action<string> log, string ckptPath,
         Action<string> logp = null, double saveEverySec = 60, GlobalBest resume = null,
-        double stagnationSec = 0, Dictionary<int, int> locked = null)
+        double stagnationSec = 0, Dictionary<int, int> locked = null,
+        string galaxyPath = null, int galaxySeed = 0)
     {
         var global = resume ?? new GlobalBest();
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var tasks = new Task[threads];
+
+        void Save(string path, double cost, int[] layout, double el)
+            => new SearchCheckpoint
+            {
+                BestCost = cost, BestLayout = layout, ElapsedSec = el, Steps = global.Steps,
+                Galaxy = galaxyPath ?? "", Seed = galaxySeed
+            }.Save(path);
 
         for (int t = 0; t < threads; t++)
         {
@@ -93,9 +101,7 @@ static class ParallelSearch
             if (el >= nextSave && ckptPath != null)
             {
                 var (c, l) = global.Snapshot();
-                if (l != null)
-                    new SearchCheckpoint { BestCost = c, BestLayout = l, ElapsedSec = el, Steps = global.Steps }
-                        .Save(ckptPath);
+                if (l != null) Save(ckptPath, c, l, el);
                 log?.Invoke($"  [{el:F0}s] checkpoint 已存  最优 {c:N0}");
                 nextSave += saveEverySec;
             }
@@ -105,9 +111,7 @@ static class ParallelSearch
         if (ckptPath != null)
         {
             var (c, l) = global.Snapshot();
-            if (l != null)
-                new SearchCheckpoint { BestCost = c, BestLayout = l, ElapsedSec = global.ElapsedSec, Steps = global.Steps }
-                    .Save(ckptPath);
+            if (l != null) Save(ckptPath, c, l, global.ElapsedSec);
         }
         return global;
     }

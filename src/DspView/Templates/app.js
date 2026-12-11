@@ -126,7 +126,14 @@
     { k: 'name',   t: '行星名',   w: 150, v: r => esc(r.pl.name), s: r => r.pl.name },
     { k: 'theme',  t: '主题',     w: 82,  v: r => esc(r.pl.themeName || ''), s: r => r.pl.themeName || '' },
     { k: 'space',  t: '开阔度',   w: 58, num: true, v: r => (r.pl.scanned ? (r.pl.spaceLevel ?? '—') : '—'), s: r => r.pl.spaceLevel ?? -1 },
-    { k: 'plan',   t: '规划',     w: 132, cls: r => 'plan ' + (r.built ? 'built' : 'unbuilt'), v: r => esc(r.planText), s: r => r.planText, edit: true },
+    { k: 'plan',   t: '规划',     w: 132,
+      cls: r => {
+        const b = r.built ? 'built' : 'unbuilt';
+        if (!r.planBase) return 'plan ' + b;          // 空单元格不参与自动/人工配色
+        return 'plan ' + b + (r.manual ? ' manual' : ' auto');
+      },
+      v: r => esc(r.planBase) + (r.showStar ? ' <span class="p1star" title="一期规划（工具推荐，未被人工改写）">★</span>' : ''),
+      s: r => r.planText, edit: true },
     { k: 'dist',   t: '距离',     w: 58, num: true, v: r => r.st.distanceFromBirth.toFixed(2), s: r => r.st.distanceFromBirth },
     { k: 'remark', t: '备注',     w: 150, v: r => esc(remarkText(r)), s: r => remarkText(r) },
     { k: 'bh',     t: '黑雾',     w: 56, num: true,
@@ -165,15 +172,36 @@
     ((G.plan && G.plan.slots) || []).forEach(s => {
       (slotsByPlanet[s.planetId] = slotsByPlanet[s.planetId] || []).push(s);
     });
+    // 一期规划：每组只建 1 颗星（DspPlan apply 写入 plan.phase1）
+    const p1map = {};
+    ((G.plan && G.plan.phase1 && G.plan.phase1.planets) || []).forEach(p => {
+      p1map[p.planetId] = p;
+    });
     G.stars.forEach(st => {
       st.planets.forEach(pl => {
         const veins = {};
         (pl.veins || []).forEach(v => { veins[v.type] = v; });
         const slots = slotsByPlanet[pl.id] || [];
+        // autoPlan = 工具算出来的规划名（槽 id）；planNote = 人工备注
+        const autoPlan = slots.map(s => s.id).join(' / ');
+        // 人工改写判定：planNote 非空**且与自动规划名不同**才算人工；
+        // 相同时等价于没改（避免「双击后按 Enter 原样提交」被误判为人工）
+        const note = pl.planNote == null ? '' : pl.planNote;
+        const manual = note !== '' && note !== autoPlan;
+        const p1 = p1map[pl.id];
+        // ★ 只标「工具推荐且未被人工改写」的星：人工改了就不显示，清空则回落自动规划 + ★
+        const showStar = !!p1 && !manual;
+        const base = manual ? note : autoPlan;
         ROWS.push({
           st, pl, veins, slots,
           starName: st.name, starNo: st.id,
-          planText: (pl.planNote != null && pl.planNote !== '') ? pl.planNote : slots.map(s => s.id).join(' / '),
+          autoPlan,                             // 自动规划名（清空人工输入时回落）
+          manual,                               // 是否有人工备注
+          planBase: base,                       // 当前显示文本（不含 ★）
+          planText: showStar ? base + ' ★' : base,
+          phase1: !!p1,                         // 数据事实：一期行星
+          showStar,                             // 显示星号
+          phase1Info: p1 || null,
           built: !!pl.hasFactory,
           bhCount: Math.max(pl.blackHoleBases || 0, pl.blackHoleBasesRelay || 0),
           hiveCount: st.hiveCount || 0,
@@ -217,12 +245,14 @@
     const onlyScanned = document.getElementById('f-scanned').checked;
     const onlyHive = document.getElementById('f-hive').checked;
     const onlyPlan = document.getElementById('f-plan').checked;
+    const onlyP1 = document.getElementById('f-phase1').checked;
     const onlyDyson = document.getElementById('f-dyson').checked;
 
     VIEW = ROWS.filter(r => {
       if (onlyScanned && !r.pl.scanned) return false;
       if (onlyHive && !r.hiveCount) return false;
       if (onlyPlan && !r.planText) return false;
+      if (onlyP1 && !r.phase1) return false;
       if (onlyDyson && !r.dyson) return false;
       if (star && String(r.starNo) !== star) return false;
       if (theme && r.pl.themeName !== theme) return false;
@@ -301,7 +331,7 @@
     document.getElementById('f-theme').innerHTML =
       '<option value="">全部主题</option>' + themes.map(t => `<option>${esc(t)}</option>`).join('');
 
-    ['search', 'f-star', 'f-theme', 'f-scanned', 'f-hive', 'f-plan', 'f-dyson'].forEach(id => {
+    ['search', 'f-star', 'f-theme', 'f-scanned', 'f-hive', 'f-plan', 'f-phase1', 'f-dyson'].forEach(id => {
       const el = document.getElementById(id);
       el.addEventListener(id === 'search' ? 'input' : 'change', applyFilter);
     });
@@ -338,25 +368,35 @@
     }, true);
   }
 
+  // 根据当前 row 状态重绘规划单元格（文本 + ★）
+  function paintPlanCell(td, r) {
+    td.innerHTML = esc(r.planBase) +
+      (r.showStar ? ' <span class="p1star" title="一期规划（工具推荐，未被人工改写）">★</span>' : '');
+  }
+
   function startEdit(pid, td) {
     if (td.querySelector('input')) return;
     const r = ROWS.find(x => x.pl.id === pid);
     if (!r) return;
-    const old = r.planText;
+    const old = r.planBase;              // 编辑当前显示文本（不含 ★）
     td.classList.add('editing');
     const inp = document.createElement('input');
     inp.value = old;
     td.textContent = '';
     td.appendChild(inp);
     inp.focus(); inp.select();
+    const paint = () => {
+      td.classList.remove('editing');
+      paintPlanCell(td, r);
+    };
     const finish = async (commit) => {
       if (inp.dataset.done) return;
       inp.dataset.done = '1';
       const text = inp.value.trim();
-      if (!commit || text === old) { td.classList.remove('editing'); td.textContent = old; return; }
+      if (!commit || text === old) { paint(); return; }
       if (!isHttp) {
         alert('编辑保存需要服务模式：DspView --galaxy <json> --serve');
-        td.classList.remove('editing'); td.textContent = old; return;
+        paint(); return;
       }
       try {
         const resp = await fetch('/api/notes', {
@@ -365,14 +405,22 @@
         });
         const j = await resp.json();
         if (!j.ok) throw new Error((j.errors || []).join('; ') || '保存失败');
-        r.planText = text; r.pl.planNote = text;
-        td.classList.remove('editing');
-        td.textContent = text;
+        // 空输入 = 清空人工备注 → 回落自动规划名，星号随之恢复；
+        // 输入与自动规划名相同也视作没改（与 buildRows 判定一致）
+        r.pl.planNote = text;
+        r.manual = text !== '' && text !== r.autoPlan;
+        r.planBase = r.manual ? text : r.autoPlan;
+        r.showStar = r.phase1 && !r.manual;
+        r.planText = r.showStar ? r.planBase + ' ★' : r.planBase;
+        paint();
         td.classList.toggle('unbuilt', !r.built);
         td.classList.toggle('built', r.built);
+        // 空内容不参与自动/人工配色（与列定义的 cls 一致）
+        td.classList.toggle('manual', !!r.planBase && r.manual);
+        td.classList.toggle('auto', !!r.planBase && !r.manual);
       } catch (err) {
         alert('保存失败: ' + err.message);
-        td.classList.remove('editing'); td.textContent = old;
+        paint();
       }
     };
     inp.addEventListener('keydown', ev => {
@@ -395,7 +443,9 @@
     el.innerHTML = `
       <h3>${esc(p.name)}　<span style="color:var(--fg-dim);font-weight:400">${esc(p.themeName)}</span></h3>
       <div class="row">恒星 <b>${esc(r.starName)}</b>　类型 <b>${starTypeText(r.st)}</b>　光度 <b>${r.st.luminosity.toFixed(3)}</b>　距离 <b>${r.st.distanceFromBirth.toFixed(2)} ly</b></div>
-      <div class="row">开阔度 <b>${p.spaceLevel ?? '—'}</b>　${p.scanned ? '已探索' : '<span style="color:var(--fg-dim)">未探索</span>'}　规划 <b>${esc(r.planText || '—')}</b>${r.built ? ' <span style="color:var(--green)">已建</span>' : ''}</div>
+      <div class="row">开阔度 <b>${p.spaceLevel ?? '—'}</b>　${p.scanned ? '已探索' : '<span style="color:var(--fg-dim)">未探索</span>'}　规划 <b>${esc(r.planBase || '—')}</b>${r.showStar ? ' <span class="p1star">★ 一期</span>' : ''}${r.manual ? ' <span style="color:var(--fg-dim)">人工</span>' : ''}${r.built ? ' <span style="color:var(--green)">已建</span>' : ''}</div>
+      ${r.phase1Info && r.phase1Info.candidates > 1
+        ? `<div class="row">一期选址 <b>${r.phase1Info.candidates} 选 1</b>（同组其他星一期不建）${r.manual ? '　<span style="color:var(--fg-dim)">已人工改写，★ 暂停显示</span>' : ''}</div>` : ''}
       <div class="row">黑雾基地 <b>${r.bhCount || 0}</b>　巢穴 <b>${r.hiveCount}</b>${r.dyson ? `　戴森球 <b>${r.dyson.layers}层</b>` : ''}${r.gas ? `　采集站 <b>${r.collectors ?? '—'}/40</b>` : ''}${r.acid ? '　<b>硫酸</b>' : ''}</div>
       <div class="row">${veinRows || '无矿脉数据'}</div>`;
   }

@@ -11,6 +11,7 @@ sealed class Candidate
     public string PlanetName = "";
     public string Theme = "";
     public double DistFromBirth;
+    public int SpaceLevel;      // 开阔度（并列裁决用；未融合存档时为 0）
     public bool LowOpen;        // 低开阔度：只能承担多槽（槽数≥2）槽位
     public bool IsBirth;        // 母星（G8 固定，不可用于其他槽）
 }
@@ -45,6 +46,8 @@ static class CandidatePool
                     Name = p.GetProperty("name").GetString() ?? "",
                     Theme = p.GetProperty("themeName").GetString() ?? "",
                     IsGas = p.GetProperty("isGasGiant").GetBoolean(),
+                    SpaceLevel = p.TryGetProperty("spaceLevel", out var sl) && sl.ValueKind == JsonValueKind.Number
+                        ? sl.GetInt32() : 0,
                 }).ToList()
             })
             .OrderBy(s => s.Dist).ToList();
@@ -72,6 +75,7 @@ static class CandidatePool
                 {
                     PlanetId = p.Id, StarId = s.Id, StarName = s.Name, PlanetName = p.Name,
                     Theme = p.Theme, DistFromBirth = s.Dist,
+                    SpaceLevel = p.SpaceLevel,
                     LowOpen = LowOpenThemes.Contains(p.Theme),
                     IsBirth = p.Id == birthPlanetId,
                 });
@@ -92,6 +96,7 @@ static class CandidatePool
                 {
                     PlanetId = p.Id, StarId = s.Id, StarName = s.Name, PlanetName = p.Name,
                     Theme = p.Theme, DistFromBirth = s.Dist,
+                    SpaceLevel = p.SpaceLevel,
                     LowOpen = LowOpenThemes.Contains(p.Theme),
                     IsBirth = false,
                 });

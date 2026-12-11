@@ -8,6 +8,9 @@
   --accent: #4aa3ff;
   --green: #37c46b;
   --blue: #4aa3ff;
+  /* 自动规划（工具算出的槽名）用略暗的同色系，与人工改写区分 */
+  --green-dim: #2a9552;
+  --blue-dim: #3a7fc4;
   --red: #e0533d;
   --yellow: #e8b84b;
 }
@@ -132,10 +135,16 @@ td.star-frozen .dim { color: var(--fg-dim); font-size: 11px; font-weight: 400; }
 
 /* 规划列 */
 td.plan { cursor: text; min-width: 110px; }
-td.plan.built   { color: var(--green); }
-td.plan.unbuilt { color: var(--blue); }
+/* 人工改写：保持原来的亮绿/亮蓝 */
+td.plan.manual.built   { color: var(--green); }
+td.plan.manual.unbuilt { color: var(--blue); }
+/* 自动规划：同色系略暗，能看出区别但不刺眼 */
+td.plan.auto.built   { color: var(--green-dim); }
+td.plan.auto.unbuilt { color: var(--blue-dim); }
 td.plan.editing { outline: 1px solid var(--accent); }
 td.plan input { width: 100%; background: #0c1420; color: var(--fg); border: 0; outline: 0; font: inherit; }
+/* 一期规划标记：每组只建 1 颗星 */
+.p1star { color: #ffcc33; font-weight: 700; }
 
 /* 黑雾单元格：巢穴数 1~6 → 浅红→深红（实色，层级更明显） */
 td.bh { text-align: center; font-weight: 600; color: var(--fg-dim); }

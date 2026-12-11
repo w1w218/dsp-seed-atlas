@@ -59,13 +59,14 @@ sealed class CostModel
                 }
             }        }
 
-        // 氢需求（槽）
+        // 氢需求（槽）—— 按**传入的槽表**统计组槽数，一期合并后该组只剩 1 槽
+        var groupCount = slots.GroupBy(s => s.Group).ToDictionary(g => g.Key, g => g.Count());
         for (int si = 0; si < slots.Count; si++)
         {
             var s = slots[si];
             double h2 = 0;
             if (s.Group == "重氢")
-                h2 = flow.Demand.GetValueOrDefault(Route.Deuterium) / Math.Max(1, CountOf("重氢"));
+                h2 = flow.Demand.GetValueOrDefault(Route.Deuterium) / Math.Max(1, groupCount.GetValueOrDefault("重氢", 1));
             else
                 h2 = s.Consumption.GetValueOrDefault(1120);
             if (h2 > 1e-6) HydrogenBySlot[si] = h2;
@@ -103,7 +104,6 @@ sealed class CostModel
         }
     }
 
-    static int CountOf(string group) => DspPlan.Slots.Groups.First(g => g.Name == group).Count;
     static int[] ProgramHome() => DspPlan.Slots.Home;
 
     static double Dist3((double x, double y, double z) a, (double x, double y, double z) b)

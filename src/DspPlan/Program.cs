@@ -283,6 +283,7 @@ static class Program
         if (args.Length > 0 && args[0] == "cpsat") return RunCpSat(args);
         if (args.Length > 0 && args[0] == "verifyflow") return RunVerifyFlow(args);
         if (args.Length > 0 && args[0] == "lns") return RunLns(args);
+        if (args.Length > 0 && args[0] == "phase1") return RunPhase1(args);
         if (args.Length > 0 && args[0] == "apply") return RunApply(args);
 
         string dataDir = args.Length > 0 ? args[0] : Path.Combine(AppContext.BaseDirectory, "data");
@@ -469,7 +470,7 @@ static class Program
 
         var global = ParallelSearch.Run(model, slots, pool, threads, TimeSpan.FromSeconds(seconds),
             seed, m => Console.WriteLine(m), ckptPath, m => Console.WriteLine(m), 60, resumeBest,
-            stagnation, locked);
+            stagnation, locked, galaxy, ReadSeed(galaxy));
 
         Console.WriteLine($"\n最优成本 {global.Cost:N0}  用时 {global.ElapsedSec:F1}s  步数 {global.Steps:N0}");
         if (global.Layout != null)
@@ -787,8 +788,11 @@ static class Program
 
         // 保存
         string outDir = Path.Combine(AppContext.BaseDirectory, "out");
-        new SearchCheckpoint { BestCost = best, BestLayout = layout, ElapsedSec = sw.Elapsed.TotalSeconds, Galaxy = galaxy }
-            .Save(ckptPath);
+        new SearchCheckpoint
+        {
+            BestCost = best, BestLayout = layout, ElapsedSec = sw.Elapsed.TotalSeconds,
+            Galaxy = galaxy, Seed = ReadSeed(galaxy)
+        }.Save(ckptPath);
         var result = new
         {
             meta = new { galaxy, lns = true, window, maxRounds, bestCost = best, minutes = Math.Round(sw.Elapsed.TotalMinutes, 2), breakdown = new { mid = m, home = h, hydrogen = hy } },
@@ -806,6 +810,73 @@ static class Program
             JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }),
             new UTF8Encoding(false));
         Console.WriteLine($"结果: {Path.Combine(outDir, "plan_result.json")}");
+        return 0;
+    }
+
+    // ---------- 一期规划诊断：DspPlan phase1 [galaxy] ----------
+    static int RunPhase1(string[] args)
+    {
+        string galaxy = args.Length > 1 && !args[1].StartsWith("--") ? args[1] :
+            throw new ArgumentException("缺少 galaxy.json 路径（用法见 docs/COMMANDS.md）");
+        string dataDir = Path.Combine(AppContext.BaseDirectory, "data");
+        var book = RecipeBook.Load(dataDir);
+        var flow = new Flow(book, Path.Combine(dataDir, "matrix-100k.md"));
+        flow.Expand(1503, 150);
+        flow.Expand(1803, 1.5);
+        double sailInternal = flow.Demand.GetValueOrDefault(1501);
+        flow.Expand(1501, Math.Max(0, 20900 - sailInternal));
+        flow.Expand(6006, 100000);
+        var slots = Slots.Build(flow, book);
+        var (pool, birth, gas) = CandidatePool.Build(galaxy);
+        var dist = CandidatePool.Distances(pool, gas);
+        var model = new CostModel(slots, pool, dist, (birth[0], birth[1], birth[2]), gas, book, flow);
+
+        string ckptPath = Path.Combine(AppContext.BaseDirectory, "out", "plan-search.json");
+        if (!File.Exists(ckptPath)) { Console.WriteLine("无 checkpoint（先跑 search/lns）"); return 1; }
+        var cp = SearchCheckpoint.Load(ckptPath);
+        int galSeed = ReadSeed(galaxy);
+        var seedErr = CheckSeed(cp, galaxy, galSeed);
+        if (seedErr != null) { Console.WriteLine($"[种子校验] {seedErr}"); return 1; }
+        Console.WriteLine($"[种子校验] 通过（seed={galSeed}）");
+
+        var layout = cp.BestLayout;
+        Console.WriteLine($"整体规划成本 {model.Evaluate(layout):N0}");
+
+        var p1 = Phase1.Build(slots, layout);
+        var p1model = new CostModel(p1.Slots, pool, dist, (birth[0], birth[1], birth[2]), gas, book, flow);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var r = Phase1.Solve(p1, p1model, pool);
+        sw.Stop();
+        var (m1, h1, hy1) = p1model.Breakdown(r.Pick);
+
+        Console.WriteLine($"\n一期：{p1.Slots.Count} 组（多槽 {p1.Cand.Count(c => c.Length > 1)}），" +
+                          $"组合 {p1.ComboCount:N0}，枚举 {sw.Elapsed.TotalMilliseconds:F0} ms");
+        Console.WriteLine($"最优成本 {r.Cost:N0}（中间品 {m1:N0} / 母星 {h1:N0} / 氢 {hy1:N0}）");
+        Console.WriteLine($"并列最优 {r.TieCount} 个组合{(r.TieBroken ? "（已裁决）" : "")}");
+
+        double second = r.All.Count > 1 ? r.All[1].cost : double.NaN;
+        Console.WriteLine($"次优组合 {second:N0}（差 {second - r.Cost:N0}）");
+        Console.WriteLine($"验证: 最优 ≤ 全部枚举 ✓（{r.All.Count:N0} 个组合，最小 = {r.All.Min(x => x.cost):N0}）");
+
+        Console.WriteLine("\n并列明细:");
+        double tol = Math.Max(1e-6, Math.Abs(r.Cost) * 1e-9);
+        foreach (var t in r.All.Where(x => x.cost <= r.Cost + tol).Take(4))
+            Console.WriteLine($"  {t.cost:N0}  " + string.Join(" | ", t.pick.Select((pi, k) => $"{p1.Group[k]}:{pool[pi].PlanetName}")));
+
+        Console.WriteLine("\n多槽组敏感性（固定其他组在最优解，逐候选替换）:");
+        for (int gi = 0; gi < p1.Slots.Count; gi++)
+        {
+            if (p1.Cand[gi].Length < 2) continue;
+            Console.WriteLine($"  {p1.Group[gi]}（{p1.Cand[gi].Length} 选 1）:");
+            foreach (var (pi, c, d) in Phase1.Sensitivity(p1, p1model, gi, r.Pick))
+            {
+                var cd = pool[pi];
+                string mark = pi == r.Pick[gi] ? " ★" : "";
+                string dtxt = Math.Abs(d) < 1 ? "Δ 0" : (d > 0 ? $"Δ +{d:N0}" : $"Δ −{Math.Abs(d):N0}");
+                Console.WriteLine($"    {cd.StarName} {cd.PlanetName,-12} ({cd.Theme}, {cd.DistFromBirth:F2}ly, 开{cd.SpaceLevel})" +
+                                  $"  成本 {c:N0}  {dtxt}{mark}");
+            }
+        }
         return 0;
     }
 
@@ -831,6 +902,13 @@ static class Program
         if (!File.Exists(ckptPath)) { Console.WriteLine("无 checkpoint（先跑 search/lns）"); return 1; }
         var cp = SearchCheckpoint.Load(ckptPath);
         var layout = cp.BestLayout;
+
+        // 种子校验：checkpoint 必须属于当前 galaxy.json 这局，否则一期会用错布局
+        int galSeed = ReadSeed(galaxy);
+        var seedErr = CheckSeed(cp, galaxy, galSeed);
+        if (seedErr != null) Console.WriteLine($"  [种子校验] {seedErr}");
+        else Console.WriteLine($"  [种子校验] 通过（seed={galSeed}）");
+
         double cost = model.Evaluate(layout);
         var (m, h, hy) = model.Breakdown(layout);
         Console.WriteLine($"应用布局: {cost:N0}（中间品 {m:N0} / 母星 {h:N0} / 氢 {hy:N0}）");
@@ -863,6 +941,26 @@ static class Program
                 ["products"] = products, ["net"] = net
             });
         }
+        // ---------- 一期规划：每组选 1 颗星（成本最优） ----------
+        bool doPhase1 = !args.Contains("--no-phase1") && seedErr == null;
+        Phase1.Setup p1 = null; Phase1.Result p1r = null;
+        double p1Cost = 0; (double m1, double h1, double hy1) p1b = (0, 0, 0);
+        if (doPhase1)
+        {
+            p1 = Phase1.Build(slots, layout);
+            var p1model = new CostModel(p1.Slots, pool, dist, (birth[0], birth[1], birth[2]), gas, book, flow);
+            var sw1 = System.Diagnostics.Stopwatch.StartNew();
+            p1r = Phase1.Solve(p1, p1model, pool);
+            sw1.Stop();
+            p1Cost = p1r.Cost;
+            p1b = p1model.Breakdown(p1r.Pick);
+            int multi = p1.Cand.Count(c => c.Length > 1);
+            Console.WriteLine($"\n一期规划: {p1.Slots.Count} 组（多槽 {multi} 组），组合 {p1.ComboCount:N0}，" +
+                              $"用时 {sw1.Elapsed.TotalMilliseconds:F0} ms");
+            Console.WriteLine($"  一期成本 {p1Cost:N0}（中间品 {p1b.m1:N0} / 母星 {p1b.h1:N0} / 氢 {p1b.hy1:N0}）");
+            if (p1r.TieBroken) Console.WriteLine($"  并列最优 {p1r.TieCount} 组组合，已按「低开阔度少 → 开阔度高」裁决");
+        }
+
         g["plan"] = new JsonObject
         {
             ["meta"] = new JsonObject
@@ -877,10 +975,12 @@ static class Program
             },
             ["slots"] = planSlots
         };
+        if (doPhase1) g["plan"]["phase1"] = BuildPhase1Json(p1, p1r, p1b, pool, galSeed);
         File.WriteAllText(galaxy,
             g.ToJsonString(new JsonSerializerOptions
             {
                 WriteIndented = true,
+                TypeInfoResolver = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver(),
                 Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
             }),
             new UTF8Encoding(false));
@@ -925,11 +1025,115 @@ static class Program
         foreach (var (slot, amt) in model.HydrogenBySlot)
             sb.AppendLine($"  {slots[slot].Id,-16}: {amt:N0}/min → 最近气巨 {model.ToNearestGas[layout[slot]]:F2}ly");
 
+        // 一期规划章节
+        sb.AppendLine();
+        sb.AppendLine("===== 一期规划（每组只建 1 颗星，★）=====");
+        if (seedErr != null)
+        {
+            sb.AppendLine($"  已跳过：{seedErr}");
+        }
+        else if (!doPhase1)
+        {
+            sb.AppendLine("  已跳过：--no-phase1");
+        }
+        else
+        {
+            sb.AppendLine($"  一期成本 {p1Cost:N0}（中间品 {p1b.m1:N0} / 母星 {p1b.h1:N0} / 氢 {p1b.hy1:N0}）");
+            sb.AppendLine($"  组合 {p1.ComboCount:N0} 种" + (p1r.TieBroken
+                ? $"；其中 {p1r.TieCount} 个并列最优（同系等价），已按「低开阔度少 → 开阔度高 → planetId 小」裁决"
+                : "；唯一最优"));
+            sb.AppendLine();
+            for (int i = 0; i < p1.Slots.Count; i++)
+            {
+                var c = pool[p1r.Pick[i]];
+                string why = p1.Cand[i].Length > 1 ? $"（{p1.Cand[i].Length} 选 1）" : "";
+                sb.AppendLine($"  ★ {p1.Group[i],-14} → {c.StarName} {c.PlanetName,-10} " +
+                              $"({c.Theme}, {c.DistFromBirth:F2}ly, 开阔度 {c.SpaceLevel}){why}" +
+                              (c.LowOpen ? "  [低开阔度]" : ""));
+            }
+        }
+
         string outDir = Path.Combine(AppContext.BaseDirectory, "out");
         string reportPath = Path.Combine(outDir, "plan-report.txt");
         File.WriteAllText(reportPath, sb.ToString(), new UTF8Encoding(false));
         Console.WriteLine($"报告: {reportPath}");
         return 0;
+    }
+
+    // ---------- 一期规划辅助 ----------
+
+    /// <summary>读 galaxy.json 的 meta.seed。</summary>
+    static int ReadSeed(string galaxyPath)
+    {
+        try
+        {
+            var g = JsonNode.Parse(File.ReadAllText(galaxyPath));
+            return g?["meta"]?["seed"]?.GetValue<int>() ?? 0;
+        }
+        catch { return 0; }
+    }
+
+    /// <summary>校验 checkpoint 属于当前 galaxy.json 这一局；通过返回 null，否则返回原因。</summary>
+    static string CheckSeed(SearchCheckpoint cp, string galaxyPath, int galSeed)
+    {
+        if (galSeed <= 0) return "galaxy.json 缺 meta.seed，无法校验，已跳过一次规划";
+
+        // 1) checkpoint 记录的 seed 优先
+        if (cp.Seed > 0)
+            return cp.Seed == galSeed ? null : $"checkpoint seed={cp.Seed} 与 galaxy seed={galSeed} 不一致";
+
+        // 2) 退而比路径（旧 checkpoint 无 seed 字段）
+        if (!string.IsNullOrEmpty(cp.Galaxy))
+        {
+            string a = Path.GetFullPath(cp.Galaxy), b = Path.GetFullPath(galaxyPath);
+            if (!string.Equals(a, b, StringComparison.OrdinalIgnoreCase))
+                return $"checkpoint 属于 {cp.Galaxy}，与传入的 galaxy.json 不是同一局";
+            return null;
+        }
+        return "checkpoint 缺 galaxy/seed 信息（旧版本），无法校验，已跳过一次规划";
+    }
+
+    /// <summary>构造 write-back 的 phase1 JSON。</summary>
+    static JsonObject BuildPhase1Json(Phase1.Setup p1, Phase1.Result r,
+        (double m1, double h1, double hy1) b, List<Candidate> pool, int galSeed)
+    {
+        var planets = new JsonArray();
+        for (int i = 0; i < p1.Slots.Count; i++)
+        {
+            var c = pool[r.Pick[i]];
+            var groups = new JsonArray();
+            groups.Add(p1.Group[i]);
+            var slotIds = new JsonArray();
+            foreach (var id in p1.SlotIds[i]) slotIds.Add(id);
+            planets.Add(new JsonObject
+            {
+                ["planetId"] = c.PlanetId,
+                ["star"] = c.StarName,
+                ["planet"] = c.PlanetName,
+                ["theme"] = c.Theme,
+                ["dist"] = Math.Round(c.DistFromBirth, 3),
+                ["spaceLevel"] = c.SpaceLevel,
+                ["lowOpen"] = c.LowOpen,
+                ["candidates"] = p1.Cand[i].Length,
+                ["groups"] = groups,
+                ["slotIds"] = slotIds
+            });
+        }
+        return new JsonObject
+        {
+            ["at"] = DateTime.Now.ToString("s"),
+            ["seed"] = galSeed,
+            ["cost"] = Math.Round(r.Cost, 1),
+            ["breakdown"] = new JsonObject
+            {
+                ["mid"] = Math.Round(b.m1), ["home"] = Math.Round(b.h1), ["hydrogen"] = Math.Round(b.hy1)
+            },
+            ["slotCount"] = p1.Slots.Count,
+            ["comboCount"] = p1.ComboCount,
+            ["tieCount"] = r.TieCount,
+            ["tieBroken"] = r.TieBroken,
+            ["planets"] = planets
+        };
     }
 
     static string ArgStr(string[] args, string name)

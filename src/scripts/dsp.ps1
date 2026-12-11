@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     DSP 工具台：把「初始生成 / 规划 / 存档融合 / 渲染服务」串成菜单或子命令。
 
@@ -153,6 +153,20 @@ function Get-LogFile([string]$tag = 'run') {
 
 function Get-OutDir([string]$s) { return (Join-Path $OutRoot ('single-' + $s)) }
 function Get-Galaxy([string]$s) { return (Join-Path (Get-OutDir $s) 'galaxy.json') }
+
+# 重建 web 数据（galaxy.json / cosmic.json → web\）。
+# 规划、融合改了 galaxy.json 后都要调用；不带 --serve，服务在跑时也要让页面拿到新数据。
+function Update-Web([string]$s) {
+    $gal = Get-Galaxy $s
+    if (-not (Test-Path $gal)) { Say-Warn ('缺少 ' + $gal + '，跳过网页重建'); return }
+    if (-not (Test-Path $ExeView)) { Say-Warn ('找不到 ' + $ExeView + '，跳过网页重建'); return }
+
+    $cosmic = Join-Path (Get-OutDir $s) 'cosmic.json'
+    $args = @('--galaxy', $gal)
+    if (Test-Path $cosmic) { $args += @('--cosmic', $cosmic) }
+    Invoke-Step $ExeView $args (Get-LogFile 'view-render')
+    Say-Ok '网页数据已重新生成'
+}
 
 function Invoke-Step {
     param([string]$Exe, [string[]]$Arguments, [string]$LogFile)
@@ -357,6 +371,11 @@ function Do-Plan {
     }
     Invoke-Step $ExePlan @('apply', $gal) $log
     Say-Ok ('规划已写回 ' + $gal + '（产物另见 ' + $PlanOut + '）')
+
+    # 规划改了 galaxy.json（plan 区块 + 一期 phase1）→ 网页数据必须跟着重建，
+    # 否则页面上的规划列/★ 还是上一版（老 bug：只跑规划不跑融合时网页滞后）
+    Update-Web $seed
+    Say-Warn '浏览器里按 F5 刷新即可（服务无需重启）'
 }
 
 function Do-Merge {
@@ -384,10 +403,7 @@ function Do-Merge {
     Say-Ok ('宇宙讯息已更新（' + $cosmic + '）')
 
     # 重新生成 web（不带 --serve）：服务已在跑时也要让页面拿到新 galaxy + cosmic
-    if (Test-Path $ExeView) {
-        Invoke-Step $ExeView @('--galaxy', $gal, '--cosmic', $cosmic) (Get-LogFile 'view-render')
-        Say-Ok '网页数据已重新生成'
-    }
+    Update-Web $seed
 
     Say-Warn '浏览器里按 F5 刷新即可（服务无需重启）'
 }
@@ -520,6 +536,27 @@ function Get-GalaxyInfo([string]$path) {
     return $info
 }
 
+# 检测 DspView 产出的网页模板是否落后于源码（仅开发模式有意义）。
+# 只警告不构建：脚本不该依赖 MSBuild，也不该在后台偷偷编译。
+function Test-TemplateStale {
+    $srcDir = Join-Path $SrcRoot 'DspView\Templates'
+    $outDir = Join-Path $ViewWork 'Templates'
+    if (-not (Test-Path $srcDir) -or -not (Test-Path $outDir)) { return }
+
+    # 以源码里的 JS/CSS/HTML 为准（排除 .bak 等临时文件）
+    $stale = @()
+    foreach ($f in (Get-ChildItem $srcDir -File | Where-Object { $_.Extension -in '.js', '.css', '.html' })) {
+        $o = Join-Path $outDir $f.Name
+        if (-not (Test-Path $o)) { $stale += ($f.Name + '(缺失)'); continue }
+        if ((Get-Item $o).Length -ne $f.Length) { $stale += $f.Name; continue }
+        if ((Get-Item $o).LastWriteTime -lt $f.LastWriteTime) { $stale += $f.Name }
+    }
+    if ($stale.Count -gt 0) {
+        Write-Host ('  [!]  DspView 网页模板陈旧：' + ($stale -join ', ')) -ForegroundColor Yellow
+        Write-Host ('       建 Debug 版：MSBuild src\DspView\DspView.csproj -p:Configuration=Debug') -ForegroundColor DarkGray
+    }
+}
+
 function Show-Status {
     Say-Head ('环境   版本 v' + $DspVersion)
     $exes = @(
@@ -536,6 +573,10 @@ function Show-Status {
             Write-Host ('  [X]  ' + $e.N + '  缺失：' + $e.P) -ForegroundColor Red
         }
     }
+
+    # 开发模式：网页模板随「二进制旁边的 Templates」一起复制，源码改了但没重建会静默用旧模板
+    # （踩过：改了 app.js 只重建 Release，DSP.bat 走 Debug → 页面功能不生效）
+    if (-not $IsRelease) { Test-TemplateStale }
 
     Say-Head ('当前种子 ' + ($(if ($script:Ctx.Seed) { $script:Ctx.Seed } else { '(未选)' })))
     if ($script:Ctx.Seed -match '^\d+$') {

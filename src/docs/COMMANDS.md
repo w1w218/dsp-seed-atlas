@@ -127,7 +127,8 @@ DspFastScan.exe --from 0 --to 99999999 --threads 32 --out "$O\search-fast" --ski
 | `eval [galaxy]` | 随机布局性能自检（200 次评估） |
 | `search [galaxy] --seconds N --threads N --seed N --resume --stagnation S --locked <json> --slot-limit N --pool-limit N` | 多链退火，产出 `out\plan-search.json`（checkpoint）+ `plan_result.json` |
 | `lns [galaxy] --window N --rounds N --per-solve N --threads N` | LNS 窗口精修（CP-SAT 局部），更新 checkpoint |
-| `apply [galaxy]` | 把最优布局写回 `galaxy.json` 的 `plan` 区块（自动备份 `.bak-plan`）+ `plan-report.txt` |
+| `phase1 [galaxy]` | 一期规划诊断：全枚举校验 + 并列明细 + 每组逐候选成本与 Δ（只读） |
+| `apply [galaxy] [--no-phase1]` | 把最优布局写回 `galaxy.json` 的 `plan` 区块（自动备份 `.bak-plan`）+ `plan-report.txt`；**默认同时算一期规划并写 `plan.phase1`** |
 | `verify [galaxy]` | 1-opt / 2-opt 局部最优校验 |
 | `verifyflow [galaxy]` | 运输贪心 vs 精确最小费用流对拍 |
 | `cpsat [galaxy] --seconds N --hint <ckpt> --locked <json>` | 全规模 CP-SAT（实测不划算，留作对照） |
