@@ -191,7 +191,8 @@ DspView.exe --galaxy <galaxy.json> [--serve] [--port 8765]
 ```
 
 - 无 `--serve`：只生成 `<galaxy 同目录>\web\`（index.html / app.js / style.css / galaxy-data.js / lib）
-- `--serve`：本地 HTTP（静态 + `GET /api/galaxy` + `POST /api/notes` 规划文本写回 `planNote`）
+- `--serve`：本地 HTTP（静态 + `GET /api/galaxy` + `POST /api/notes` 规划文本写回 `planNote`
+  + `POST /api/swap` 同恒星系交换规划，`{from,to}` 为行星 id，备份 `.bak-swap`）
 - 后台无窗口启动：`Start-Process ... -WindowStyle Hidden`
 - 本机 HTTP 代理会拦 localhost：用浏览器直连或 `curl.exe --noproxy '*' http://localhost:8765/`
 - 深链：`http://localhost:8765/#star=60` 直达恒星系视图

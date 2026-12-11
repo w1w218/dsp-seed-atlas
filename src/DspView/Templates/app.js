@@ -132,6 +132,9 @@
         if (!r.planBase) return 'plan ' + b;          // 空单元格不参与自动/人工配色
         return 'plan ' + b + (r.manual ? ' manual' : ' auto');
       },
+      tip: r => (r.slots && r.slots.length)
+        ? '双击修改规划文本（留空恢复自动规划）；编辑时还可在本恒星系内换星，成本不变'
+        : '双击可填写规划备注',
       v: r => esc(r.planBase) + (r.showStar ? ' <span class="p1star" title="一期规划（工具推荐，未被人工改写）">★</span>' : ''),
       s: r => r.planText, edit: true },
     { k: 'dist',   t: '距离',     w: 58, num: true, v: r => r.st.distanceFromBirth.toFixed(2), s: r => r.st.distanceFromBirth },
@@ -311,7 +314,9 @@
           return `<td data-k="star" class="star-frozen" rowspan="${rows.length}">${starCellHtml(rows)}</td>`;
         }
         const extra = c.k === 'name' ? ' name-frozen' : '';
-        return `<td data-k="${c.k}" class="${cls}${extra}">${c.v(r)}</td>`;
+        const tip = c.tip ? c.tip(r) : null;
+        const tipAttr = tip ? ` title="${esc(tip)}"` : '';
+        return `<td data-k="${c.k}" class="${cls}${extra}"${tipAttr}>${c.v(r)}</td>`;
       }).join('');
       const cs = [r.pl.scanned ? '' : 'unexplored', selectedPid === r.pl.id ? 'selected' : ''].filter(Boolean).join(' ');
       return `<tr data-pid="${r.pl.id}" class="${cs}">${tds}</tr>`;
@@ -323,13 +328,7 @@
   }
 
   function initControls() {
-    const stars = [...new Map(ROWS.map(r => [r.starNo, r.starName])).entries()]
-      .sort((a, b) => a[0] - b[0]);
-    document.getElementById('f-star').innerHTML =
-      '<option value="">全部恒星</option>' + stars.map(([id, n]) => `<option value="${id}">${esc(n)}</option>`).join('');
-    const themes = [...new Set(ROWS.map(r => r.pl.themeName).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
-    document.getElementById('f-theme').innerHTML =
-      '<option value="">全部主题</option>' + themes.map(t => `<option>${esc(t)}</option>`).join('');
+    refillSelects();
 
     ['search', 'f-star', 'f-theme', 'f-scanned', 'f-hive', 'f-plan', 'f-phase1', 'f-dyson'].forEach(id => {
       const el = document.getElementById(id);
@@ -374,16 +373,72 @@
       (r.showStar ? ' <span class="p1star" title="一期规划（工具推荐，未被人工改写）">★</span>' : '');
   }
 
+  // 同恒星系内可交换的目标行星（成本严格不变：同系距离恒为 1 趟）
+  const LOW_OPEN_THEMES = new Set(['海洋丛林', '樱林海', '潘多拉沼泽', '草原', '水世界', '热带草原']);
+  // 母星：母星系（distanceFromBirth = 0）里第一个「地中海」主题的行星，不参与选址
+  function birthPlanetId() {
+    const bs = (G.stars || []).find(st => Math.abs(st.distanceFromBirth || 0) < 1e-9);
+    if (!bs) return -1;
+    const pl = (bs.planets || []).find(p => p.themeName === '地中海');
+    return pl ? pl.id : -1;
+  }
+  function swapTargets(r) {
+    if (!r.slots || !r.slots.length) return [];           // 没规划槽的行星无可交换
+    const groupOf = r.slots[0].group;
+    const groupCount = (G.plan.slots || []).filter(s => s.group === groupOf).length;
+    const birth = birthPlanetId();
+    return G.stars
+      .filter(st => st.id === r.starNo)                    // 只本恒星系
+      .flatMap(st => st.planets)
+      .filter(pl => pl.id !== r.pl.id)
+      .filter(pl => !pl.isGasGiant)                        // 气巨/冰巨无地表
+      .filter(pl => pl.id !== birth)                       // 母星不参与选址
+      .filter(pl => {
+        // 低开阔度主题只能承担多基地产品
+        if (!LOW_OPEN_THEMES.has(pl.themeName)) return true;
+        return groupCount >= 2;
+      })
+      .map(pl => {
+        const occ = ROWS.find(x => x.pl.id === pl.id);
+        return { pl, occSlot: occ && occ.slots.length ? occ.slots.map(s => s.id).join(' / ') : null };
+      });
+  }
+
   function startEdit(pid, td) {
     if (td.querySelector('input')) return;
     const r = ROWS.find(x => x.pl.id === pid);
     if (!r) return;
     const old = r.planBase;              // 编辑当前显示文本（不含 ★）
     td.classList.add('editing');
+    td.textContent = '';
     const inp = document.createElement('input');
     inp.value = old;
-    td.textContent = '';
     td.appendChild(inp);
+
+    // 同系快捷交换按钮（只在有规划槽时可换）
+    const targets = swapTargets(r);
+    let picks = null;
+    if (targets.length) {
+      picks = document.createElement('div');
+      picks.className = 'swap-picks';
+      targets.forEach(t => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'swap-btn';
+        b.title = t.occSlot ? `与「${t.occSlot}」交换（同系，成本不变）` : '移到这颗空星（同系，成本不变）';
+        b.innerHTML = (t.occSlot ? '⇄ ' : '→ ') + esc(t.pl.name) +
+          ` <span class="swap-dim">${esc(t.pl.themeName || '')} 开${t.pl.spaceLevel ?? '—'}` +
+          (t.occSlot ? ` · ${esc(t.occSlot)}` : ' · 空星') + '</span>';
+        b.addEventListener('mousedown', ev => {
+          ev.preventDefault();          // 防止 input 先 blur 触发保存
+          ev.stopPropagation();
+          doSwap(r, t.pl.id, td);
+        });
+        picks.appendChild(b);
+      });
+      td.appendChild(picks);
+    }
+
     inp.focus(); inp.select();
     const paint = () => {
       td.classList.remove('editing');
@@ -428,6 +483,56 @@
       if (ev.key === 'Escape') { ev.preventDefault(); finish(false); }
     });
     inp.addEventListener('blur', () => finish(true));
+  }
+
+  // 同恒星系交换 / 移动：调后端改 plan.slots + plan.phase1，然后重载数据
+  async function doSwap(r, toPid, td) {
+    if (!isHttp) { alert('交换需要服务模式：DspView --galaxy <json> --serve'); return; }
+    const inp = td.querySelector('input');
+    if (inp) inp.dataset.done = '1';          // 阻止 blur 再走一次保存
+    try {
+      const resp = await fetch('/api/swap', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ from: r.pl.id, to: toPid }),
+      });
+      const j = await resp.json();
+      if (!j.ok) throw new Error((j.errors || []).join('; ') || '交换失败');
+      await reloadGalaxy();                    // 重新拉数据 → 星标/配色/规划文本全部刷新
+    } catch (err) {
+      alert('交换失败: ' + err.message);
+      td.classList.remove('editing');
+      paintPlanCell(td, r);
+    }
+  }
+
+  // 重新填充两个筛选下拉框（保留当前选中值）——与 initControls 里的逻辑同源
+  function refillSelects() {
+    const curStar = document.getElementById('f-star').value;
+    const curTheme = document.getElementById('f-theme').value;
+    const stars = [...new Map(ROWS.map(r => [r.starNo, r.starName])).entries()]
+      .sort((a, b) => a[0] - b[0]);
+    document.getElementById('f-star').innerHTML =
+      '<option value="">全部恒星</option>' + stars.map(([id, n]) => `<option value="${id}">${esc(n)}</option>`).join('');
+    const themes = [...new Set(ROWS.map(r => r.pl.themeName).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'zh-CN'));
+    document.getElementById('f-theme').innerHTML =
+      '<option value="">全部主题</option>' + themes.map(t => `<option>${esc(t)}</option>`).join('');
+    const s = document.getElementById('f-star'); if (curStar) s.value = curStar;
+    const t = document.getElementById('f-theme'); if (curTheme) t.value = curTheme;
+  }
+
+  // 重新取 /api/galaxy 并重建表格（交换后调用）
+  async function reloadGalaxy() {
+    if (!isHttp) return;
+    const resp = await fetch('/api/galaxy', { cache: 'no-store' });
+    if (!resp.ok) return;
+    G = await resp.json();
+    if (G && G.stars) for (const st of G.stars) for (const p of st.planets)
+      if (!p.scanned && (p.hasFactory || (p.collectors > 0))) p.scanned = true;
+    buildRows();
+    refillSelects();
+    applyFilter();
+    renderAlert();
+    if (selectedPid != null) renderDetail(ROWS.find(x => x.pl.id === selectedPid));
   }
 
   // ============ 详情卡 ============
@@ -547,7 +652,7 @@
   function showGalaxyView() {
     if (!V3D) return;
     V3D.showGalaxy();
-    document.getElementById('hint').textContent = '双击恒星进入恒星系 · ESC 回退 · 双击「规划」单元格可编辑';
+    document.getElementById('hint').textContent = '双击恒星进入恒星系 · ESC 回退';
   }
 
   function enterStarSystem(starId, highlightPid, selectStar) {

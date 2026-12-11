@@ -143,6 +143,20 @@ td.plan.auto.built   { color: var(--green-dim); }
 td.plan.auto.unbuilt { color: var(--blue-dim); }
 td.plan.editing { outline: 1px solid var(--accent); }
 td.plan input { width: 100%; background: #0c1420; color: var(--fg); border: 0; outline: 0; font: inherit; }
+/* 编辑态：同恒星系快捷交换按钮 */
+td.plan.editing { position: relative; z-index: 30; }
+.swap-picks {
+  position: absolute; left: 0; top: 100%; min-width: 220px;
+  background: #101a28; border: 1px solid var(--accent); border-radius: 4px;
+  box-shadow: 0 4px 14px rgba(0,0,0,.55); padding: 3px; z-index: 40;
+}
+.swap-btn {
+  display: block; width: 100%; text-align: left; cursor: pointer;
+  background: transparent; color: var(--fg); border: 0; border-radius: 3px;
+  font: inherit; font-size: 12px; padding: 4px 7px; white-space: nowrap;
+}
+.swap-btn:hover { background: #1b2b42; }
+.swap-dim { color: var(--fg-dim); font-size: 11px; }
 /* 一期规划标记：每组只建 1 颗星 */
 .p1star { color: #ffcc33; font-weight: 700; }
 
