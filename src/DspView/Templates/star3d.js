@@ -1094,7 +1094,8 @@ void main(){
 
     function applyCosmicMode() {
       if (!groupCosmic) return;
-      groupCosmic.visible = cosmicMode !== 'off';
+      // 宇宙讯息只画在星系视图（星图）上；进入恒星系视图要隐藏，回来再恢复
+      groupCosmic.visible = cosmicMode !== 'off' && view === 'galaxy';
       cosmicMarkers.forEach(m => {
         const show = cosmicMode === 'all' || (cosmicMode === 'undiscovered' && !m.discovered);
         m.spr.visible = show;
@@ -1745,6 +1746,7 @@ void main(){
         currentStar = null;
         focusPid = null;
         groupGalaxy.visible = true;
+        applyCosmicMode();          // 回到星系视图 → 恢复宇宙讯息标记
         pickList = galaxyPicks;
         const cam = galaxyCam || { pos: new THREE.Vector3(70, 90, 110), tgt: new THREE.Vector3() };
         camera.position.copy(cam.pos);
@@ -1764,6 +1766,7 @@ void main(){
         resetTransient();
         groupGalaxy.visible = false;
         view = 'system';
+        applyCosmicMode();          // 恒星系视图 → 隐藏宇宙讯息标记（只在星系视图显示）
         currentStar = st;
         focusPid = highlightPid || null;
         selectedStarId = selectStar ? starId : null;

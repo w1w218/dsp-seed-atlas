@@ -218,6 +218,24 @@
   }
 
   // ============ 顶部预警（火种） ============
+  // 太空巢穴 hive astroId → 恒星 id（与 DspCore HiveExtractor 的换算一致）
+  function hiveStarId(hiveAstroId) {
+    if (hiveAstroId == null) return -1;
+    if (hiveAstroId >= 1000000) return Math.floor((hiveAstroId - 1000001) / 8) + 1;
+    return Math.floor(hiveAstroId / 100);
+  }
+  function hiveStarName(hiveAstroId) {
+    const st = (G.stars || []).find(s => s.id === hiveStarId(hiveAstroId));
+    return st ? st.name : ('#' + hiveAstroId);
+  }
+  // ≤10 分钟的火种目标恒星 id 集合（表格里把恒星名标红；更远的「警告」不标）
+  function tinderDangerTargets() {
+    const set = new Set();
+    const ts = (G.meta && G.meta.save && G.meta.save.tinders) || [];
+    ts.forEach(t => { if (t.etaMinutes != null && t.etaMinutes <= 10) set.add(hiveStarId(t.targetHive)); });
+    return set;
+  }
+
   function renderAlert() {
     const el = document.getElementById('alert');
     const tinders = (G.meta && G.meta.save && G.meta.save.tinders) || [];
@@ -227,10 +245,12 @@
       return;
     }
     const withEta = tinders.filter(t => t.etaMinutes != null).sort((a, b) => a.etaMinutes - b.etaMinutes);
-    const danger = withEta.find(t => t.etaMinutes <= 10);
-    if (danger) {
+    const danger = withEta.filter(t => t.etaMinutes <= 10);
+    if (danger.length) {
       el.className = 'alert danger';
-      el.textContent = `⚠ 火种袭击：目标 ${danger.targetHive}，ETA ${danger.etaMinutes} 分钟（共 ${tinders.length} 个火种）`;
+      el.innerHTML = '⚠ 火种袭击：' + danger.map(t =>
+        `${esc(hiveStarName(t.originHive))} → ${esc(hiveStarName(t.targetHive))}　ETA ${t.etaMinutes} 分钟`
+      ).join('　｜　');
     } else if (withEta.length) {
       el.className = 'alert warn';
       el.textContent = `火种在途 ${withEta.length} 个，最近 ETA ${withEta[0].etaMinutes} 分钟`;
@@ -282,7 +302,8 @@
   /** 恒星格：rowspan = 该恒星可见行星数；1 个行星只显示名，≥2 个显示完整三行（名/类型/光度） */
   function starCellHtml(rows) {
     const st = rows[0].st;
-    const lines = [`<b>${esc(st.name)}</b>`];
+    const danger = tinderDangerTargets().has(st.id);
+    const lines = [`<b${danger ? ' class="tinder-danger"' : ''}>${esc(st.name)}</b>`];
     if (rows.length >= 2) {
       lines.push(`<span class="dim">${esc(starTypeText(st))}</span>`);
       if (st.luminosity) lines.push(`<span class="dim">${st.luminosity.toFixed(3)}</span>`);
@@ -532,6 +553,7 @@
     refillSelects();
     applyFilter();
     renderAlert();
+    renderTinders();
     if (selectedPid != null) renderDetail(ROWS.find(x => x.pl.id === selectedPid));
   }
 
@@ -664,15 +686,17 @@
 
   function sync3DSelection() { if (V3D) V3D.setSelected(selectedPid); }
 
-  // ============ 页签（3D 星图 / 宇宙讯息）============
+  // ============ 页签（3D 星图 / 宇宙讯息 / 火种）============
   let currentTab = 'map';
 
   function setTab(name) {
-    currentTab = name === 'cosmic' ? 'cosmic' : 'map';
+    currentTab = (name === 'cosmic' || name === 'tinder') ? name : 'map';
     document.querySelectorAll('#tabs .tab').forEach(b =>
       b.classList.toggle('active', b.dataset.tab === currentTab));
     document.getElementById('pane-map').classList.toggle('hidden', currentTab !== 'map');
     document.getElementById('pane-cosmic').classList.toggle('hidden', currentTab !== 'cosmic');
+    document.getElementById('pane-tinder').classList.toggle('hidden', currentTab !== 'tinder');
+    if (currentTab === 'tinder') renderTinders();
     // 星图页才需要 3D 跑：换页时同步暂停/恢复，避免后台满速渲染（同 3D 开关那条修复）
     const off = localStorage.getItem('hide3d') === '1';
     if (V3D) V3D.setActive(currentTab === 'map' && !off);
@@ -756,6 +780,35 @@
   // proto 坐标是 uPosition（整数 8 位），换成 ly 后保留 1 位小数
   function fmtLy(u) { return (u / 2400000).toFixed(1); }
 
+  // ============ 火种列表 ============
+  function initTinders() {
+    renderTinders();
+  }
+
+  function renderTinders() {
+    const tinders = (G.meta && G.meta.save && G.meta.save.tinders) || [];
+    const tb = document.querySelector('#tinder-tbl tbody');
+    const summary = document.getElementById('tinder-summary');
+    if (!tinders.length) {
+      summary.textContent = (G.meta && G.meta.save) ? '当前存档无在途火种' : '未融合存档，无火种数据';
+      tb.innerHTML = '';
+      return;
+    }
+    const sorted = tinders.slice().sort((a, b) => (a.etaMinutes ?? 1e9) - (b.etaMinutes ?? 1e9));
+    const near = sorted[0];
+    summary.textContent = `在途火种 ${tinders.length} 个` +
+      (near && near.etaMinutes != null ? ` · 最近 ETA ${near.etaMinutes} 分钟（${hiveStarName(near.targetHive)}）` : '');
+    tb.innerHTML = sorted.map(t => {
+      const danger = t.etaMinutes != null && t.etaMinutes <= 10;
+      return `<tr${danger ? ' class="danger"' : ''}>` +
+        `<td>${esc(hiveStarName(t.originHive))}</td>` +
+        `<td>${esc(hiveStarName(t.targetHive))}</td>` +
+        `<td class="num">${t.distanceLy != null ? t.distanceLy.toFixed(3) : '—'}</td>` +
+        `<td class="num">${t.etaMinutes != null ? t.etaMinutes.toFixed(1) : '—'}</td>` +
+        `</tr>`;
+    }).join('');
+  }
+
   // 版本号：由 DspView 渲染时注入 window.DSP_VERSION（源头 = Directory.Build.props 的 DspVersion）
   function initVersion() {
     const el = document.getElementById('ver');
@@ -778,6 +831,7 @@
     applyFilter();
     init3DToggle();          // 内部按 localStorage 决定是否初始化 3D（幂等，不会重复创建）
     initCosmic();
+    initTinders();
     initTabs();              // 放在 3D 初始化之后：切页时要能控制 V3D 启停
     window.addEventListener('keydown', e => { if (e.key === 'Escape') showGalaxyView(); });
 

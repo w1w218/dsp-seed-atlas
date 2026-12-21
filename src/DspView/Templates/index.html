@@ -12,6 +12,7 @@
   <nav id="tabs">
     <button class="tab active" data-tab="map">3D 星图</button>
     <button class="tab" data-tab="cosmic">宇宙讯息</button>
+    <button class="tab" data-tab="tinder">火种</button>
   </nav>
   <div id="toolbar">
     <span id="title" class="title"></span>
@@ -67,6 +68,24 @@
           <th data-sort="nearestStarLy">到该星</th>
           <th data-sort="toBirthStarLy">到出生星</th>
           <th data-sort="discovered">状态</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</main>
+<main id="pane-tinder" class="hidden">
+  <div id="tinder-wrap">
+    <div id="tinder-head">
+      <span id="tinder-summary"></span>
+    </div>
+    <table id="tinder-tbl">
+      <thead>
+        <tr>
+          <th>出发恒星</th>
+          <th>到达恒星</th>
+          <th class="num">距离（光年）</th>
+          <th class="num">ETA（分钟）</th>
         </tr>
       </thead>
       <tbody></tbody>

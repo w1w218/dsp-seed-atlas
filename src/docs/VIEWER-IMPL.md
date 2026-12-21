@@ -673,3 +673,76 @@ _AcdiskAtten / _LightCurve / _RotateSpeed / _Whirl / _Position / _Rotation
 **踩过的坑**：第一版后端漏了母星判定，`101 → 103（地球，地中海）` 被放行并写进了数据。
 母星判定必须与 DspPlan 一致（母星系 `distanceFromBirth = 0` 里第一个「地中海」行星），
 前后端都要做。
+## 15. 2026-12-21 火种：告警、表格标红、火种页签
+
+**数据**：`meta.save.tinders[]`（DspSave merge 写入），字段
+`enemyId / originHive / targetHive / direction / stage / distanceLy / etaMinutes`。
+`originHive / targetHive` 是太空巢穴的 hive astroId，前端换算成恒星 id 再查 `stars` 取星名：
+
+```
+starId = (hiveAstroId - 1000001) / 8 + 1      // 太空巢穴，与 HiveExtractor 一致
+```
+
+`hiveStarId()` / `hiveStarName()` 两个辅助函数。
+
+**核对（982-Z01-210，tick 15716017）**：
+
+| enemyId | 出发 | 目标 | 距离 | ETA |
+|---|---|---|---|---|
+| 42885 | 箕宿四 (58) | 室女座 55 (47) | 2.701 ly | 90.0 min |
+| 43914 | 箕宿四 (58) | 天鹅座NML (44) | 3.727 ly | 124.2 min |
+
+ETA = 距离 ÷ 1200 m/s ÷ 60（[Merge.cs](../DspSearcher/Merge.cs)），存档 `tinders.csv`
+里火种自身 `uSpeed` 实测 = 1200.0000，与代码一致。ETA 是 merge 时刻的快照，不自动倒计时。
+
+**顶部告警**（`renderAlert`）：
+
+- 有 ETA ≤ 10 分钟的火种 → `alert danger`，列出**全部**危险火种：
+  `⚠ 火种袭击：箕宿四 → 室女座 55　ETA 5 分钟　｜　箕宿四 → 天鹅座NML　ETA 8 分钟`
+  （用星名，不用 hive id）
+- 没有危险但还有在途 → `alert warn`：`火种在途 N 个，最近 ETA X 分钟`（不列出，后期可能几十个）
+- 有火种但无 ETA → `火种在途 N 个（无 ETA 数据）`
+- 无火种 → 原来的「无火种威胁 · 游戏名 tick」
+
+**表格标红**：≤ 10 分钟火种的**目标恒星**，恒星列里的名字变红
+（`td.star-frozen b.tinder-danger { color: var(--red) }`）。超过 10 分钟的「警告」不标。
+实现：`tinderDangerTargets()` 返回目标恒星 id 集合，`starCellHtml()` 给 `<b>` 加类。
+
+**火种页签**（`#tabs` 第三个 tab，`data-tab="tinder"`）：
+
+- `#pane-tinder` → `#tinder-tbl`，列：出发恒星 / 到达恒星 / 距离（光年）/ ETA（分钟）
+- 按 ETA 升序；≤ 10 分钟的行 `tr.danger` 整行红色
+- 摘要：`在途火种 N 个 · 最近 ETA X 分钟（目标星）`；无火种/未融合存档有提示
+- `setTab` 扩展为 `map / cosmic / tinder`；火种页同样停 3D（`V3D.setActive(false)`）
+- 初始化：`initTinders()` 在 `initTabs()` 之前；`reloadGalaxy()` 后也重绘
+- 表格无排序（按 ETA 排）
+
+实测：把 ETA 临时改成 5 / 8 分钟 → 告警列出两条、两个目标恒星名标红、火种页两行 danger；
+只改一个（5 / 124.2）→ 只列一个、只标红一个；恢复 90 / 124.2 → 回到 warn 汇总、无标红。
+## 16. 2026-12-21 修复：宇宙讯息标记在恒星系视图也显示
+
+**现象**：星图上叠加的宇宙讯息标记（`groupCosmic`：光环/脉冲/标签）切到恒星系视图后仍然可见。
+
+**根因**：`applyCosmicMode()` 只判断 `cosmicMode !== 'off'`，没判断当前视图；
+`showSystem()` 只隐藏了 `groupGalaxy`，没有隐藏 `groupCosmic`；`showGalaxy()` 返回时也没重新应用。
+
+**修复**（star3d.js）：
+
+- `applyCosmicMode()`：`groupCosmic.visible = cosmicMode !== 'off' && view === 'galaxy'`
+  —— 宇宙讯息只在星系视图（星图）显示
+- `showSystem()`：设置 `view = 'system'` 后调 `applyCosmicMode()` → 隐藏
+- `showGalaxy()`：设置 `view = 'galaxy'` 后调 `applyCosmicMode()` → 按当前模式恢复
+- 恒星系视图里切换 `#f-cosmic` 三态：仍保持隐藏（`applyCosmicMode` 里 view 条件兜底）
+
+**验证**（浏览器，`window.__COSMIC_GROUP__.visible`）：
+
+| 操作 | mode | visible |
+|---|---|---|
+| 星系视图，选「显示全部」 | all | true |
+| 双击行星进恒星系视图 | all | false |
+| 恒星系视图里切「只显示未发现」 | undiscovered | false |
+| ESC 返回星系视图 | undiscovered | true |
+| 整页加载 `#star=2` 深链（直接进恒星系） | undiscovered | false |
+| 深链后 ESC 返回星系 | undiscovered | true |
+
+注：同页内只改 `location.hash` 不会重跑启动脚本（深链进入需整页加载）。

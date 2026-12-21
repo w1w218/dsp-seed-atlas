@@ -83,6 +83,19 @@ main { flex: 1 1 auto; display: flex; min-height: 0; }
 #cosmic-tbl td.c-birth { color: #ffd88a; font-weight: 600; }
 #cosmic-tbl td.c-loot { color: #9ecbf5; }
 #cosmic-tbl tbody tr:hover td { background: #16202e; }
+
+/* ---------- 火种页 ---------- */
+#pane-tinder { flex-direction: column; overflow: auto; }
+#tinder-wrap { padding: 10px 14px 24px; }
+#tinder-head {
+  display: flex; align-items: center; gap: 14px; flex-wrap: wrap;
+  padding-bottom: 8px; margin-bottom: 6px; border-bottom: 1px solid var(--line);
+}
+#tinder-summary { font-weight: 600; color: var(--accent); }
+#tinder-tbl { width: 100%; }
+#tinder-tbl tbody tr.danger td { color: var(--red); font-weight: 600; }
+/* 火种 ≤10 分钟：表格里目标恒星名标红（更远的「警告」不标） */
+td.star-frozen b.tinder-danger { color: var(--red); }
 /* 视图切换时的黑场过渡 */
 #three .fade3d { position: absolute; inset: 0; z-index: 4; background: #04070c; opacity: 0; pointer-events: none; transition: opacity .18s linear; }
 #three .fade3d.on { opacity: 1; }
