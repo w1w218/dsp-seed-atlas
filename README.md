@@ -1,6 +1,6 @@
 # DSP 星系浏览器 / 规划器
 
-> **版本 1.0.0**　（版本唯一源头 = [`Directory.Build.props`](Directory.Build.props) 的 `<DspVersion>`，
+> **版本 1.0.1**　（版本唯一源头 = [`Directory.Build.props`](Directory.Build.props) 的 `<DspVersion>`，
 > 改一处即可同步程序集版本、网页 `window.DSP_VERSION` 与 `dsp.ps1` 显示；变更记录见 [`CHANGELOG.md`](CHANGELOG.md)）
 
 戴森球计划（Dyson Sphere Program）的单种子工具链：**种子 → 星系/行星/矿脉 → 生产规划 → 存档融合 → 网页浏览（表格 + 3D + 宇宙讯息）**。

@@ -16,7 +16,7 @@
       dsp.ps1 菜单与 status 显示的版本。各工程/脚本/网页一律不得再写死版本号。
   -->
   <PropertyGroup>
-    <DspVersion>1.0.0</DspVersion>
+    <DspVersion>1.0.1</DspVersion>
     <Version>$(DspVersion)</Version>
     <AssemblyVersion>$(DspVersion).0</AssemblyVersion>
     <FileVersion>$(DspVersion).0</FileVersion>
